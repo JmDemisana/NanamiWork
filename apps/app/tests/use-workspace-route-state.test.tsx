@@ -509,7 +509,13 @@ test("a cold engine can time out more than six times and still restore the sideb
       if (!selected) throw new Error(`Missing attempt ${attempt + 1}`);
       await act(async () => {
         selected.response.reject(new Error("Request timed out."));
-        await new Promise<void>((resolve) => originalSetTimeout.call(window, resolve, 10));
+        const deadline = Date.now() + 500;
+        while (
+          requests.filter((request) => request.workspaceId === "ws_1").length < attempt + 2
+          && Date.now() < deadline
+        ) {
+          await new Promise<void>((resolve) => originalSetTimeout.call(window, resolve, 10));
+        }
       });
     }
     const selectedRequests = requests.filter((request) => request.workspaceId === "ws_1");
