@@ -8,7 +8,7 @@ import { loopbackFetch } from "./server-fetch.js";
  * server asked before the window was ready. Asking early takes that wait off
  * the model picker.
  */
-export const ENGINE_FOLDER_WARMUP_TIMEOUT_MS = 15_000;
+export const ENGINE_FOLDER_WARMUP_TIMEOUT_MS = 45_000;
 
 export type EngineFolderWarmupTarget = {
   baseUrl: string;

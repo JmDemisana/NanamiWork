@@ -7,7 +7,8 @@ param (
     [string]$Repo = "JmDemisana/NanamiWork",
     [switch]$SkipWatch = $false,
     [switch]$WatchOnly = $false,
-    [string]$RunId = ""
+    [string]$RunId = "",
+    [switch]$ForceClose = $false
 )
 
 $ErrorActionPreference = "Stop"
@@ -88,9 +89,31 @@ try {
 Write-Host "Checking for running NanamiWork processes..." -ForegroundColor Yellow
 $runningProcesses = Get-Process -Name "NanamiWork" -ErrorAction SilentlyContinue
 if ($runningProcesses) {
-    Write-Host "Closing active NanamiWork process(es)..." -ForegroundColor Yellow
-    $runningProcesses | Stop-Process -Force
-    Start-Sleep -Seconds 2
+    Write-Host "Requesting graceful close for active NanamiWork process(es)..." -ForegroundColor Yellow
+    foreach ($proc in $runningProcesses) {
+        if ($proc.MainWindowHandle -ne 0) {
+            $null = $proc.CloseMainWindow()
+        }
+    }
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        $runningProcesses = Get-Process -Name "NanamiWork" -ErrorAction SilentlyContinue
+        if (-not $runningProcesses) {
+            break
+        }
+    }
+    if ($runningProcesses) {
+        if ($ForceClose) {
+            Write-Warning "NanamiWork did not exit cleanly within 15s; forcing close because -ForceClose was specified."
+            $runningProcesses | Stop-Process -Force
+            Start-Sleep -Seconds 2
+        } else {
+            throw "NanamiWork is still running after 15s graceful close timeout. Please close NanamiWork manually and re-run (or pass -ForceClose)."
+        }
+    } else {
+        Write-Host "NanamiWork closed gracefully." -ForegroundColor Green
+    }
 }
 
 Write-Host "Installing NanamiWork silently (/S)..." -ForegroundColor Cyan

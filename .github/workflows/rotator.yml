@@ -96,6 +96,9 @@ jobs:
           bun test test/openwork-background-tasks.test.ts --timeout 30000
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun test test/openwork-title-request.test.ts --timeout 30000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun test test/openwork-orchestrator.test.ts --timeout 30000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify prompt navigation controls
         working-directory: apps/app

@@ -112,7 +112,8 @@ export async function dispatchConfiguredLocalRouterTurn<T>(input: {
 
     const existingTurn = input.steer ? useOrchestratorStore.getState().getSessionTurn(input.sessionId) : undefined;
     const isExecutingSteer = Boolean(input.steer && existingTurn?.phase === "executing");
-    if (!input.steer && !input.isCommand) {
+    const startedPlanningTurn = !input.steer && !input.isCommand;
+    if (startedPlanningTurn) {
       useOrchestratorStore.getState().setSessionTurn(input.sessionId, {
         phase: "planning",
         providerID,
@@ -124,29 +125,45 @@ export async function dispatchConfiguredLocalRouterTurn<T>(input: {
       });
     }
     const targetModelId = isExecutingSteer ? (existingTurn?.executionModelId ?? executionModelId) : planningModelId;
-    return await dispatchLocalRouterTurn({
-      selected: { providerID, modelID: targetModelId },
-      variant: input.variant,
-      steer: input.steer,
-      localRuntime,
-      assertCurrent: input.assertCurrent,
-      settings: () => useLocalRouterStore.getState(),
-      steeringCandidate: () => getLastLocalRouterCandidate(input.sessionId),
-      accounts: async () => [],
-      release: releaseRouterLease,
-      ensureIdle: async () => undefined,
-      activate: async () => undefined,
-      record: () => undefined,
-      send: (selection) =>
-        input.send({
-          ...selection,
-          client: input.opencodeClient,
-          tools: isExecutingSteer
-            ? { exit_plan_mode: false }
-            : { edit: false, write: false, patch: false, multiedit: false, apply_patch: false, exit_plan_mode: true },
-          systemAppend: isExecutingSteer ? ORCHESTRATOR_EXECUTE_SYSTEM_PROMPT : ORCHESTRATOR_PLAN_SYSTEM_PROMPT,
-        }),
-    });
+    try {
+      return await dispatchLocalRouterTurn({
+        selected: { providerID, modelID: targetModelId },
+        variant: input.variant,
+        steer: input.steer,
+        localRuntime,
+        assertCurrent: input.assertCurrent,
+        settings: () => useLocalRouterStore.getState(),
+        steeringCandidate: () => getLastLocalRouterCandidate(input.sessionId),
+        accounts: async () => [],
+        release: releaseRouterLease,
+        ensureIdle: async () => undefined,
+        activate: async () => undefined,
+        record: () => undefined,
+        send: (selection) =>
+          input.send({
+            ...selection,
+            client: input.opencodeClient,
+            tools: isExecutingSteer
+              ? { exit_plan_mode: false }
+              : {
+                  edit: false,
+                  write: false,
+                  patch: false,
+                  multiedit: false,
+                  apply_patch: false,
+                  notebookedit: false,
+                  notebook_edit: false,
+                  exit_plan_mode: true,
+                },
+            systemAppend: isExecutingSteer ? ORCHESTRATOR_EXECUTE_SYSTEM_PROMPT : ORCHESTRATOR_PLAN_SYSTEM_PROMPT,
+          }),
+      });
+    } catch (error) {
+      if (startedPlanningTurn) {
+        useOrchestratorStore.getState().setSessionTurn(input.sessionId, null);
+      }
+      throw error;
+    }
   }
   useOrchestratorStore.getState().setSessionTurn(input.sessionId, null);
   return await dispatchLocalRouterTurn({

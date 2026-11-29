@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { appendAgentInstructions, createInstructionSection } from "./agent-instruction-compose.js";
 
-export const ORCHESTRATOR_PLAN_MARKER = "[NANAMI_ORCHESTRATOR_PLAN_PHASE]";
+const ORCHESTRATOR_PLAN_MARKER = "[NANAMI_ORCHESTRATOR_PLAN_PHASE]";
 
 const PLAN_PHASE_INSTRUCTIONS = `You are the Planning Model in NanamiWork Orchestrator mode.
 Your job in this phase is strictly read-only investigation and planning:
