@@ -90,34 +90,6 @@ type NanamiAntigravityMeta = {
 
 export const DEFAULT_ANTIGRAVITY_IDE_MODELS: readonly AntigravityModelItem[] = [
   {
-    familyKey: "gemini-4-neon",
-    modelID: "antigravity-gemini-4-neon-high",
-    rawId: "gemini-4-neon-high",
-    displayName: "Gemini 4 Neon",
-    remainingFraction: null,
-    resetTime: null,
-    supportsThinkingTier: true,
-    tierModelIds: {
-      low: "antigravity-gemini-4-neon-low",
-      medium: "antigravity-gemini-4-neon-medium",
-      high: "antigravity-gemini-4-neon-high",
-    },
-  },
-  {
-    familyKey: "gemini-4-hydrogen",
-    modelID: "antigravity-gemini-4-hydrogen-high",
-    rawId: "gemini-4-hydrogen-high",
-    displayName: "Gemini 4 Hydrogen",
-    remainingFraction: null,
-    resetTime: null,
-    supportsThinkingTier: true,
-    tierModelIds: {
-      low: "antigravity-gemini-4-hydrogen-low",
-      medium: "antigravity-gemini-4-hydrogen-medium",
-      high: "antigravity-gemini-4-hydrogen-high",
-    },
-  },
-  {
     familyKey: "gemini-3.8-flash",
     modelID: "antigravity-gemini-3.8-flash-high",
     rawId: "gemini-3.8-flash-high",
@@ -133,30 +105,30 @@ export const DEFAULT_ANTIGRAVITY_IDE_MODELS: readonly AntigravityModelItem[] = [
   },
   {
     familyKey: "claude-sonnet",
-    modelID: "antigravity-claude-sonnet-5-5-high",
-    rawId: "claude-sonnet-5-5-high",
-    displayName: "Claude Sonnet 5.5",
+    modelID: "antigravity-claude-sonnet-4-6",
+    rawId: "claude-sonnet-4-6",
+    displayName: "Claude Sonnet 4.6",
     remainingFraction: null,
     resetTime: null,
-    supportsThinkingTier: true,
+    supportsThinkingTier: false,
     tierModelIds: {
-      low: "antigravity-claude-sonnet-5-5-low",
-      medium: "antigravity-claude-sonnet-5-5-medium",
-      high: "antigravity-claude-sonnet-5-5-high",
+      low: "antigravity-claude-sonnet-4-6",
+      medium: "antigravity-claude-sonnet-4-6",
+      high: "antigravity-claude-sonnet-4-6",
     },
   },
   {
     familyKey: "claude-opus",
-    modelID: "antigravity-claude-opus-5-5-high",
-    rawId: "claude-opus-5-5-high",
-    displayName: "Claude Opus 5.5",
+    modelID: "antigravity-claude-opus-4-6-thinking",
+    rawId: "claude-opus-4-6-thinking",
+    displayName: "Claude Opus 4.6",
     remainingFraction: null,
     resetTime: null,
-    supportsThinkingTier: true,
+    supportsThinkingTier: false,
     tierModelIds: {
-      low: "antigravity-claude-opus-5-5-low",
-      medium: "antigravity-claude-opus-5-5-medium",
-      high: "antigravity-claude-opus-5-5-high",
+      low: "antigravity-claude-opus-4-6-thinking",
+      medium: "antigravity-claude-opus-4-6-thinking",
+      high: "antigravity-claude-opus-4-6-thinking",
     },
   },
   {
@@ -450,8 +422,19 @@ export async function syncAntigravityDiskState(email?: string, modelId?: string,
     const currentModel = modelId ?? "";
     const isClaude55 = currentModel.includes("5-5");
     const isClaude46 = currentModel.includes("4-6");
-    const isPlusAccountRecord = (a: Record<string, unknown>) =>
-      a.isPlus === true || (a.cachedQuota as { claude?: { modelCount?: number } } | undefined)?.claude?.modelCount === 6;
+    const livePlusByEmail = new Map(
+      useAntigravityAccountsStore
+        .getState()
+        .accounts.map((account) => [account.email.toLowerCase(), account.isPlus]),
+    );
+    const isPlusAccountRecord = (a: Record<string, unknown>) => {
+      const key = String(a.email ?? "").trim().toLowerCase();
+      if (key && livePlusByEmail.has(key)) return livePlusByEmail.get(key) === true;
+      return (
+        a.isPlus === true ||
+        (a.cachedQuota as { claude?: { modelCount?: number } } | undefined)?.claude?.modelCount === 6
+      );
+    };
 
     // If Claude 5.5, ensure active account is Plus
     if (!options?.exactAccount && isClaude55) {
@@ -492,13 +475,21 @@ export async function syncAntigravityDiskState(email?: string, modelId?: string,
       }
       const isPlusAcc = isPlusAccountRecord(a);
       if (isClaude55) {
-        a.enabled = isPlusAcc;
+        a.enabled = isPlusAcc && !a.verificationRequired;
       } else if (isClaude46) {
         a.enabled = !isPlusAcc && !a.verificationRequired;
       } else {
         a.enabled = !a.verificationRequired;
       }
     });
+    if (
+      !options?.exactAccount &&
+      !data.accounts.some((a) => a.enabled === true) &&
+      data.accounts[targetIndex] &&
+      !data.accounts[targetIndex].verificationRequired
+    ) {
+      data.accounts[targetIndex].enabled = true;
+    }
 
     const accountWrite = await writeNanamiConfigFile("antigravity-accounts.json", JSON.stringify(data, null, 2) + "\n");
     if (options?.strict && !accountWrite.ok) throw new Error("Could not save the Antigravity account selection.");
