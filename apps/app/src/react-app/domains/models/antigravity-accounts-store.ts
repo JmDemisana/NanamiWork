@@ -103,43 +103,6 @@ export const DEFAULT_ANTIGRAVITY_IDE_MODELS: readonly AntigravityModelItem[] = [
       high: "antigravity-gemini-4-hydrogen-high",
     },
   },
-  {
-    familyKey: "claude-sonnet",
-    modelID: "antigravity-claude-sonnet-4-6",
-    rawId: "claude-sonnet-4-6",
-    displayName: "Claude Sonnet 4.6",
-    remainingFraction: null,
-    resetTime: null,
-    supportsThinkingTier: false,
-    tierModelIds: {
-      low: "antigravity-claude-sonnet-4-6",
-      medium: "antigravity-claude-sonnet-4-6",
-      high: "antigravity-claude-sonnet-4-6",
-    },
-  },
-  {
-    familyKey: "claude-opus",
-    modelID: "antigravity-claude-opus-4-6-thinking",
-    rawId: "claude-opus-4-6-thinking",
-    displayName: "Claude Opus 4.6",
-    remainingFraction: null,
-    resetTime: null,
-    supportsThinkingTier: false,
-    tierModelIds: {
-      low: "antigravity-claude-opus-4-6-thinking",
-      medium: "antigravity-claude-opus-4-6-thinking",
-      high: "antigravity-claude-opus-4-6-thinking",
-    },
-  },
-  {
-    familyKey: "gpt-oss-120b",
-    modelID: "antigravity-gpt-oss-120b-medium",
-    rawId: "gpt-oss-120b-medium",
-    displayName: "GPT-OSS 120B",
-    remainingFraction: null,
-    resetTime: null,
-    supportsThinkingTier: false,
-  },
 ];
 
 export function resolveAntigravityModelForTier(
@@ -737,7 +700,7 @@ export async function fetchAccountModelsAndQuota(
   type QuotaSummaryResponse = {
     groups?: Array<{
       displayName?: string;
-      buckets?: Array<{ bucketId?: string; window?: string; remainingFraction?: number; resetTime?: string }>;
+      buckets?: Array<{ bucketId?: string; window?: string; remainingFraction?: number; resetTime?: string; disabled?: boolean }>;
     }>;
   };
   const fetchSummary = (token: string): Promise<QuotaSummaryResponse | null> => (async () => {
@@ -853,6 +816,7 @@ export async function fetchAccountModelsAndQuota(
   const normalizeBucket = (bucket: {
     remainingFraction?: number;
     resetTime?: string;
+    disabled?: boolean;
   }) => {
     // Google omits remainingFraction when a bucket is exhausted and only returns resetTime.
     const hasExhaustedResetOnly = Boolean(
@@ -867,6 +831,7 @@ export async function fetchAccountModelsAndQuota(
     return {
       remainingFraction: frac,
       resetTime: bucket.resetTime ?? null,
+      disabled: Boolean(bucket.disabled),
     };
   };
 
@@ -971,14 +936,14 @@ export async function fetchAccountModelsAndQuota(
   );
 
   const pickDisplayQuotaWindow = (
-    weekly: { remainingFraction: number | null; resetTime: string | null } | null | undefined,
-    short5h: { remainingFraction: number | null; resetTime: string | null } | null | undefined,
+    weekly: { remainingFraction: number | null; resetTime: string | null; disabled?: boolean } | null | undefined,
+    short5h: { remainingFraction: number | null; resetTime: string | null; disabled?: boolean } | null | undefined,
     fallback?: { remainingFraction: number | null; resetTime: string | null } | null,
   ): { remainingFraction: number | null; resetTime: string | null } => {
     const isKnown = (
-      window: { remainingFraction: number | null; resetTime: string | null } | null | undefined,
+      window: { remainingFraction: number | null; resetTime: string | null; disabled?: boolean } | null | undefined,
     ): window is { remainingFraction: number; resetTime: string | null } =>
-      Boolean(window && typeof window.remainingFraction === "number" && Number.isFinite(window.remainingFraction));
+      Boolean(window && !window.disabled && typeof window.remainingFraction === "number" && Number.isFinite(window.remainingFraction));
     const hasWeekly = isKnown(weekly);
     const has5h = isKnown(short5h);
     const hasFallback = isKnown(fallback);
@@ -1048,8 +1013,9 @@ export async function fetchAccountModelsAndQuota(
     });
   }
 
-  // Only include Gemini 3.8 Flash if this account's live catalog still serves it
-  // (retired from Antigravity around Nov 30 / Dec 1, 2026 in favor of Gemini 4 Hydrogen).
+  // Only include Gemini 3.8 Flash if this account's live catalog exposes actual
+  // user-facing tiers (retired from Antigravity around Nov 30 / Dec 1, 2026;
+  // ignore the internal legacy `gemini-3.8-flash-tiered` alias in tieredModelIds).
   const flashTierIds: Partial<Record<ThinkingTier, string>> = {};
   for (const level of ["low", "medium", "high"] as const) {
     const rawId = [`gemini-3.8-flash-${level}`, `gemini-3.8-flash-tiered-${level}`].find(isModelSelectable);
@@ -1059,8 +1025,7 @@ export async function fetchAccountModelsAndQuota(
     flashTierIds[thinkingTier] ??
     flashTierIds.high ??
     flashTierIds.medium ??
-    flashTierIds.low ??
-    (isModelSelectable("gemini-3.8-flash-tiered") ? "antigravity-gemini-3.8-flash-high" : undefined);
+    flashTierIds.low;
   if (resolvedFlashModelId) {
     resolvedModels.push({
       familyKey: "gemini-3.8-flash",
@@ -1152,6 +1117,9 @@ export async function fetchAccountModelsAndQuota(
     });
   }
 
+  const hasThirdParty = Boolean(
+    thirdPartyWeeklyBucket || thirdParty5hBucket || hasClaude55 || hasClaude46 || hasGptOss,
+  );
   const quotas: AntigravityFamilyQuota[] = [];
   if (hasArgon) {
     quotas.push({
@@ -1162,7 +1130,7 @@ export async function fetchAccountModelsAndQuota(
       period: "weekly",
     });
   }
-  if (isPlus || gemini5hBucket) {
+  if ((isPlus || gemini5hBucket) && !gemini5hBucket?.disabled) {
     quotas.push({
       family: "gemini-flash-5h",
       label: "Gemini (5h)",
@@ -1178,22 +1146,24 @@ export async function fetchAccountModelsAndQuota(
     resetTime: effectiveFlashWeeklyReset,
     period: "weekly",
   });
-  if (isPlus || thirdParty5hBucket) {
+  if (hasThirdParty) {
+    if ((isPlus || thirdParty5hBucket) && !thirdParty5hBucket?.disabled) {
+      quotas.push({
+        family: "claude-5h",
+        label: "Claude & GPT-OSS (5h)",
+        remainingFraction: effectiveClaude5hFraction,
+        resetTime: effectiveClaude5hReset,
+        period: "5h",
+      });
+    }
     quotas.push({
-      family: "claude-5h",
-      label: "Claude & GPT-OSS (5h)",
-      remainingFraction: effectiveClaude5hFraction,
-      resetTime: effectiveClaude5hReset,
-      period: "5h",
+      family: "claude-weekly",
+      label: "Claude & GPT-OSS (Weekly)",
+      remainingFraction: effectiveClaudeWeeklyFraction,
+      resetTime: effectiveClaudeWeeklyReset,
+      period: "weekly",
     });
   }
-  quotas.push({
-    family: "claude-weekly",
-    label: "Claude & GPT-OSS (Weekly)",
-    remainingFraction: effectiveClaudeWeeklyFraction,
-    resetTime: effectiveClaudeWeeklyReset,
-    period: "weekly",
-  });
 
   lastQuotaFetchedByEmail.set(account.email.toLowerCase(), { account, at: Date.now() });
   return { isPlus, models: resolvedModels, quotas, verificationRequired: false };

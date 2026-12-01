@@ -34,8 +34,12 @@ export function isAntigravityOrchestratorSupported(
   account: Pick<AntigravityAccountInfo, "isPlus"> & Partial<Pick<AntigravityAccountInfo, "models" | "verificationRequired">> | null | undefined,
 ): boolean {
   if (!account || account.verificationRequired) return false;
+  const selectableCount = account.models
+    ? getAntigravityOrchestratorModels({ models: account.models }, "high").length
+    : 0;
+  if (selectableCount < 2) return false;
   return account.isPlus || Boolean(account.models?.some((model) =>
-    ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"].includes(model.familyKey),
+    ["gemini-4-neon", "gemini-4-carbon"].includes(model.familyKey),
   ));
 }
 

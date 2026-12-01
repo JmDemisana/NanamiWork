@@ -29,6 +29,7 @@ mock.module("../src/app/lib/desktop", () => ({
 }));
 
 const { syncAntigravityDiskState, restoreAntigravityRouterPin, syncDiskAccountsViaTerminal, fetchAccountModelsAndQuota, useAntigravityAccountsStore } = await import("../src/react-app/domains/models/antigravity-accounts-store");
+const { isAntigravityOrchestratorSupported } = await import("../src/react-app/domains/models/orchestrator-store");
 
 beforeEach(() => {
   accountsFile = JSON.stringify({ version: 4, activeIndex: 0, accounts: [
@@ -428,15 +429,18 @@ test("model rows display the 7-day weekly window when 5h quota is healthy", asyn
   expect(flash?.resetTime).toBe("weekly-gemini");
 });
 
-test("tracks 5h limits on paid accounts without Argon and omits retired Gemini 3.8 Flash", async () => {
+test("tracks 5h limits on paid accounts without Argon, ignores internal 3.8-flash-tiered alias, and hides disabled 5h buckets", async () => {
   quotaFetch = async (url) => {
     if (url.includes("oauth2.googleapis.com")) return Response.json({ access_token: "test" });
     if (url.includes("fetchAvailableModels")) {
       return Response.json({
+        agentModelSorts: [{ groups: [{ modelIds: ["gemini-4-neon-medium", "gemini-4-hydrogen-medium", "claude-sonnet-5-5-medium"] }] }],
+        tieredModelIds: { flash: ["gemini-4-hydrogen-tiered-high", "gemini-3.8-flash-tiered"] },
         models: {
           "gemini-4-neon-medium": { quotaInfo: { remainingFraction: 0.85, resetTime: "5h-neon" } },
           "gemini-4-hydrogen-medium": { quotaInfo: { remainingFraction: 0.85, resetTime: "5h-hydrogen" } },
           "claude-sonnet-5-5-medium": { quotaInfo: { remainingFraction: 0.7, resetTime: "5h-claude" } },
+          "gemini-3.8-flash-tiered": { quotaInfo: { remainingFraction: 0.85, resetTime: "5h-flash" } },
         },
       });
     }
@@ -446,8 +450,8 @@ test("tracks 5h limits on paid accounts without Argon and omits retired Gemini 3
           buckets: [
             { bucketId: "gemini-5h", remainingFraction: 0.42, resetTime: "5h-gemini" },
             { bucketId: "gemini-weekly", remainingFraction: 0.9, resetTime: "weekly-gemini" },
-            { bucketId: "3p-5h", resetTime: "5h-3p-exhausted" },
-            { bucketId: "3p-weekly", remainingFraction: 0.8, resetTime: "weekly-3p" },
+            { bucketId: "3p-5h", disabled: true, remainingFraction: 1 },
+            { bucketId: "3p-weekly", remainingFraction: 0, resetTime: "weekly-3p-exhausted" },
           ],
         }],
       });
@@ -456,29 +460,30 @@ test("tracks 5h limits on paid accounts without Argon and omits retired Gemini 3
   };
   const result = await fetchAccountModelsAndQuota({ email: "plus@example.invalid", refreshToken: "test-plus", projectId: "project", managedProjectId: "", addedAt: 0, lastUsed: 0, isActive: false, isPlus: false, models: [], quotas: [], quotaLoading: false, quotaError: null }, "medium");
   expect(result.isPlus).toBe(true);
+  expect(isAntigravityOrchestratorSupported(result)).toBe(true);
   expect(result.models.some((m) => m.familyKey === "gemini-3.8-flash")).toBe(false);
   expect(result.models.some((m) => m.familyKey === "gemini-4-argon")).toBe(false);
   expect(result.quotas.some((q) => q.family === "gemini-argon")).toBe(false);
+  expect(result.quotas.some((q) => q.family === "claude-5h")).toBe(false);
   const gemini5h = result.quotas.find((q) => q.family === "gemini-flash-5h");
-  const claude5h = result.quotas.find((q) => q.family === "claude-5h");
   expect(gemini5h?.remainingFraction).toBe(0.42);
   expect(gemini5h?.resetTime).toBe("5h-gemini");
-  // Exhausted resetTime-only 5h bucket resolves to 0% and surfaces on Claude rows
-  expect(claude5h?.remainingFraction).toBe(0);
-  expect(claude5h?.resetTime).toBe("5h-3p-exhausted");
   const claude = result.models.find((m) => m.familyKey === "claude-sonnet");
   expect(claude?.remainingFraction).toBe(0);
-  expect(claude?.resetTime).toBe("5h-3p-exhausted");
+  expect(claude?.resetTime).toBe("weekly-3p-exhausted");
 });
 
-test("keeps Free accounts on weekly-only quotas without 5h windows", async () => {
+test("keeps single-model Free accounts on Gemini-only weekly quota without Orchestrator or bogus Claude 0%", async () => {
   quotaFetch = async (url) => {
     if (url.includes("oauth2.googleapis.com")) return Response.json({ access_token: "test" });
     if (url.includes("fetchAvailableModels")) {
       return Response.json({
+        agentModelSorts: [{ groups: [{ modelIds: ["gemini-4-hydrogen-medium", "claude-sonnet-5-5-disabled"] }] }],
+        tieredModelIds: { flash: ["gemini-4-hydrogen-tiered-high", "gemini-3.8-flash-tiered"] },
         models: {
-          "gemini-4-hydrogen-medium": { quotaInfo: { remainingFraction: 0.6, resetTime: "weekly-hydrogen" } },
-          "claude-sonnet-4-6": { quotaInfo: { remainingFraction: 0.5, resetTime: "weekly-claude" } },
+          "gemini-4-hydrogen-medium": { quotaInfo: { remainingFraction: 1, resetTime: "weekly-hydrogen" } },
+          "claude-sonnet-5-5-disabled": { disabled: true },
+          "gemini-3.8-flash-tiered": { quotaInfo: { remainingFraction: 1, resetTime: "weekly-flash" } },
         },
       });
     }
@@ -486,8 +491,7 @@ test("keeps Free accounts on weekly-only quotas without 5h windows", async () =>
       return Response.json({
         groups: [{
           buckets: [
-            { bucketId: "gemini-weekly", remainingFraction: 0.6, resetTime: "weekly-gemini" },
-            { bucketId: "3p-weekly", remainingFraction: 0.5, resetTime: "weekly-3p" },
+            { bucketId: "gemini-weekly", remainingFraction: 1, resetTime: "weekly-gemini" },
           ],
         }],
       });
@@ -496,7 +500,7 @@ test("keeps Free accounts on weekly-only quotas without 5h windows", async () =>
   };
   const result = await fetchAccountModelsAndQuota({ email: "free@example.invalid", refreshToken: "test-free", projectId: "project", managedProjectId: "", addedAt: 0, lastUsed: 0, isActive: false, isPlus: false, models: [], quotas: [], quotaLoading: false, quotaError: null }, "medium");
   expect(result.isPlus).toBe(false);
-  expect(result.quotas.map((q) => q.family)).toEqual(["gemini-flash-weekly", "claude-weekly"]);
-  expect(result.models.some((m) => m.familyKey === "gemini-3.8-flash")).toBe(false);
-  expect(result.models.some((m) => m.familyKey === "gemini-4-hydrogen")).toBe(true);
+  expect(isAntigravityOrchestratorSupported(result)).toBe(false);
+  expect(result.quotas.map((q) => q.family)).toEqual(["gemini-flash-weekly"]);
+  expect(result.models.map((m) => m.familyKey)).toEqual(["gemini-4-hydrogen"]);
 });
