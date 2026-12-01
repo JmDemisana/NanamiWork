@@ -90,17 +90,17 @@ type NanamiAntigravityMeta = {
 
 export const DEFAULT_ANTIGRAVITY_IDE_MODELS: readonly AntigravityModelItem[] = [
   {
-    familyKey: "gemini-3.8-flash",
-    modelID: "antigravity-gemini-3.8-flash-high",
-    rawId: "gemini-3.8-flash-high",
-    displayName: "Gemini 3.8 Flash",
+    familyKey: "gemini-4-hydrogen",
+    modelID: "antigravity-gemini-4-hydrogen-high",
+    rawId: "gemini-4-hydrogen-high",
+    displayName: "Gemini 4 Hydrogen",
     remainingFraction: null,
     resetTime: null,
     supportsThinkingTier: true,
     tierModelIds: {
-      low: "antigravity-gemini-3.8-flash-low",
-      medium: "antigravity-gemini-3.8-flash-medium",
-      high: "antigravity-gemini-3.8-flash-high",
+      low: "antigravity-gemini-4-hydrogen-low",
+      medium: "antigravity-gemini-4-hydrogen-medium",
+      high: "antigravity-gemini-4-hydrogen-high",
     },
   },
   {
@@ -819,36 +819,116 @@ export async function fetchAccountModelsAndQuota(
     return { remainingFraction: 0, resetTime: null };
   };
 
-  // Detect Plus plan: Gemini 4 Argon is enabled on Plus/Pro accounts and disabled on Free accounts
-  const argonHighEntry = modelsMap["gemini-4-argon-high"] ?? modelsMap["gemini-4-argon-medium"] ?? modelsMap["gemini-4-argon"];
-  const isPlus = Boolean(argonHighEntry && !argonHighEntry.disabled);
+  const isModelSelectable = (rawId: string) => {
+    const entry = modelsMap[rawId];
+    return Boolean(
+      entry &&
+      !entry.disabled &&
+      entry.selectable !== false &&
+      (!selectable || selectable.has(rawId)),
+    );
+  };
+  const isModelEnabled = (rawId: string) => {
+    const entry = modelsMap[rawId];
+    return Boolean(entry && !entry.disabled && entry.selectable !== false);
+  };
+
+  const hasArgon = [
+    "gemini-4-argon-high",
+    "gemini-4-argon-medium",
+    "gemini-4-argon-low",
+    "gemini-4-argon",
+  ].some(isModelSelectable);
+
+  const hasClaude55 = Boolean(
+    isModelEnabled("claude-sonnet-5-5-high") ||
+    isModelEnabled("claude-sonnet-5-5-medium") ||
+    isModelEnabled("claude-sonnet-5-5-low"),
+  );
+  const hasClaude46 = isModelEnabled("claude-sonnet-4-6");
+  const hasGptOss = isModelEnabled("gpt-oss-120b-medium");
 
   const quotaSummary = await summaryPromise;
 
-  const findBucket = (bucketId: string) => {
+  const normalizeBucket = (bucket: {
+    remainingFraction?: number;
+    resetTime?: string;
+  }) => {
+    // Google omits remainingFraction when a bucket is exhausted and only returns resetTime.
+    const hasExhaustedResetOnly = Boolean(
+      bucket.resetTime && bucket.remainingFraction === undefined,
+    );
+    const frac =
+      typeof bucket.remainingFraction === "number" && Number.isFinite(bucket.remainingFraction)
+        ? Math.max(0, Math.min(1, bucket.remainingFraction))
+        : hasExhaustedResetOnly
+          ? 0
+          : null;
+    return {
+      remainingFraction: frac,
+      resetTime: bucket.resetTime ?? null,
+    };
+  };
+
+  const findBucket = (
+    bucketId: string,
+    fallbackMatcher?: (groupName: string, id: string, windowName: string) => boolean,
+  ) => {
     const summary = quotaSummary as QuotaSummaryResponse | null;
     for (const group of summary?.groups ?? []) {
       for (const bucket of group.buckets ?? []) {
         if (bucket.bucketId === bucketId) {
-          const frac =
-            typeof bucket.remainingFraction === "number" && Number.isFinite(bucket.remainingFraction)
-              ? Math.max(0, Math.min(1, bucket.remainingFraction))
-              : null;
-          return {
-            remainingFraction: frac,
-            resetTime: bucket.resetTime ?? null,
-          };
+          return normalizeBucket(bucket);
+        }
+      }
+    }
+    if (fallbackMatcher) {
+      for (const group of summary?.groups ?? []) {
+        const groupName = (group.displayName ?? "").toLowerCase();
+        for (const bucket of group.buckets ?? []) {
+          const id = (bucket.bucketId ?? "").toLowerCase();
+          const windowName = (bucket.window ?? "").toLowerCase();
+          if (fallbackMatcher(groupName, id, windowName)) {
+            return normalizeBucket(bucket);
+          }
         }
       }
     }
     return null;
   };
 
-  const geminiWeeklyBucket = findBucket("gemini-weekly");
-  const gemini5hBucket = findBucket("gemini-5h");
-  const thirdPartyWeeklyBucket = findBucket("3p-weekly");
-  const thirdParty5hBucket = findBucket("3p-5h");
+  const is5hWindow = (id: string, windowName: string) =>
+    /(?:^|[-_])5h(?:$|[-_])|5_hour|five_hour/i.test(id) ||
+    /(?:^|[-_])5h(?:$|[-_])|5_hour|five_hour/i.test(windowName);
+  const isWeeklyWindow = (id: string, windowName: string) =>
+    /weekly|7d|seven_day/i.test(id) || /weekly|7d|seven_day/i.test(windowName);
+  const isThirdParty = (groupName: string, id: string) =>
+    /(?:^|[-_])3p(?:$|[-_])|claude|third[_ -]?party/i.test(id) ||
+    /claude|third[_ -]?party|3p/i.test(groupName);
+  const isGeminiGroup = (groupName: string, id: string) =>
+    !id.includes("argon") && (/gemini/i.test(id) || /gemini/i.test(groupName));
+
+  const geminiWeeklyBucket = findBucket(
+    "gemini-weekly",
+    (groupName, id, win) => isGeminiGroup(groupName, id) && isWeeklyWindow(id, win),
+  );
+  const gemini5hBucket = findBucket(
+    "gemini-5h",
+    (groupName, id, win) => isGeminiGroup(groupName, id) && is5hWindow(id, win),
+  );
+  const thirdPartyWeeklyBucket = findBucket(
+    "3p-weekly",
+    (groupName, id, win) => isThirdParty(groupName, id) && isWeeklyWindow(id, win),
+  );
+  const thirdParty5hBucket = findBucket(
+    "3p-5h",
+    (groupName, id, win) => isThirdParty(groupName, id) && is5hWindow(id, win),
+  );
   const argonWeeklyBucket = findBucket("gemini-argon-wtu-weekly");
+
+  // Detect paid (Plus/Pro/Ultra) plan via live 5-hour quota windows, Claude 5.5,
+  // or legacy Gemini 4 Argon (retired from Antigravity around Nov 30, 2026).
+  const isPlus = Boolean(gemini5hBucket || thirdParty5hBucket || hasClaude55 || hasArgon);
 
   const argonQuota = parseQuotaAny(
     "gemini-4-argon-high",
@@ -857,6 +937,21 @@ export async function fetchAccountModelsAndQuota(
     "gemini-4-argon",
   );
   const flashQuota = parseQuotaAny(
+    "gemini-4-hydrogen-high",
+    "gemini-4-hydrogen-medium",
+    "gemini-4-hydrogen-low",
+    "gemini-4-hydrogen-tiered-high",
+    "gemini-4-hydrogen-tiered-medium",
+    "gemini-4-hydrogen-tiered-low",
+    "gemini-4-neon-high",
+    "gemini-4-neon-medium",
+    "gemini-4-neon-low",
+    "gemini-4-neon-tiered-high",
+    "gemini-4-neon-tiered-medium",
+    "gemini-4-neon-tiered-low",
+    "gemini-4-carbon-high",
+    "gemini-4-carbon-medium",
+    "gemini-4-carbon-low",
     "gemini-3.8-flash-high",
     "gemini-3.8-flash-medium",
     "gemini-3.8-flash-low",
@@ -865,7 +960,11 @@ export async function fetchAccountModelsAndQuota(
   );
   const claudeQuota = parseQuotaAny(
     "claude-opus-5-5-high",
+    "claude-opus-5-5-medium",
+    "claude-opus-5-5-low",
     "claude-sonnet-5-5-high",
+    "claude-sonnet-5-5-medium",
+    "claude-sonnet-5-5-low",
     "claude-opus-4-6-thinking",
     "claude-sonnet-4-6",
     "gpt-oss-120b-medium",
@@ -927,7 +1026,7 @@ export async function fetchAccountModelsAndQuota(
     thirdParty5hBucket,
   );
 
-  if (isPlus) {
+  if (hasArgon) {
     const argonTierIds: Record<ThinkingTier, string> = {
       // The Antigravity auth provider advertises only the `-high` Argon ID.
       // Keep the requested thinking tier as a separate option, but send the
@@ -949,33 +1048,31 @@ export async function fetchAccountModelsAndQuota(
     });
   }
 
-  const flashTierIds: Record<ThinkingTier, string> = {
-    low: "antigravity-gemini-3.8-flash-low",
-    medium: "antigravity-gemini-3.8-flash-medium",
-    high: "antigravity-gemini-3.8-flash-high",
-  };
-  resolvedModels.push({
-    familyKey: "gemini-3.8-flash",
-    modelID: flashTierIds[thinkingTier],
-    rawId: `gemini-3.8-flash-${thinkingTier}`,
-    displayName: "Gemini 3.8 Flash",
-    remainingFraction: effectiveFlashModelQuota.remainingFraction,
-    resetTime: effectiveFlashModelQuota.resetTime,
-    supportsThinkingTier: true,
-    tierModelIds: flashTierIds,
-  });
-
-  const hasClaude55 = Boolean(
-    (modelsMap["claude-sonnet-5-5-high"] && !modelsMap["claude-sonnet-5-5-high"].disabled) ||
-    (modelsMap["claude-sonnet-5-5-medium"] && !modelsMap["claude-sonnet-5-5-medium"].disabled) ||
-    (modelsMap["claude-sonnet-5-5-low"] && !modelsMap["claude-sonnet-5-5-low"].disabled),
-  );
-  const hasClaude46 = Boolean(
-    modelsMap["claude-sonnet-4-6"] && !modelsMap["claude-sonnet-4-6"].disabled,
-  );
-  const hasGptOss = Boolean(
-    modelsMap["gpt-oss-120b-medium"] && !modelsMap["gpt-oss-120b-medium"].disabled,
-  );
+  // Only include Gemini 3.8 Flash if this account's live catalog still serves it
+  // (retired from Antigravity around Nov 30 / Dec 1, 2026 in favor of Gemini 4 Hydrogen).
+  const flashTierIds: Partial<Record<ThinkingTier, string>> = {};
+  for (const level of ["low", "medium", "high"] as const) {
+    const rawId = [`gemini-3.8-flash-${level}`, `gemini-3.8-flash-tiered-${level}`].find(isModelSelectable);
+    if (rawId) flashTierIds[level] = `antigravity-${rawId}`;
+  }
+  const resolvedFlashModelId =
+    flashTierIds[thinkingTier] ??
+    flashTierIds.high ??
+    flashTierIds.medium ??
+    flashTierIds.low ??
+    (isModelSelectable("gemini-3.8-flash-tiered") ? "antigravity-gemini-3.8-flash-high" : undefined);
+  if (resolvedFlashModelId) {
+    resolvedModels.push({
+      familyKey: "gemini-3.8-flash",
+      modelID: resolvedFlashModelId,
+      rawId: resolvedFlashModelId.slice("antigravity-".length),
+      displayName: "Gemini 3.8 Flash",
+      remainingFraction: effectiveFlashModelQuota.remainingFraction,
+      resetTime: effectiveFlashModelQuota.resetTime,
+      supportsThinkingTier: Object.keys(flashTierIds).length > 1,
+      tierModelIds: flashTierIds,
+    });
+  }
 
   if (hasClaude55) {
     const claudeSonnetTierIds: Record<ThinkingTier, string> = {
@@ -1056,63 +1153,47 @@ export async function fetchAccountModelsAndQuota(
   }
 
   const quotas: AntigravityFamilyQuota[] = [];
-  if (isPlus) {
-    quotas.push(
-      {
-        family: "gemini-argon",
-        label: "Gemini 4 Argon",
-        remainingFraction: effectiveArgonFraction,
-        resetTime: effectiveArgonReset,
-        period: "weekly",
-      },
-      {
-        family: "gemini-flash-5h",
-        label: "Gemini (5h)",
-        remainingFraction: effectiveFlash5hFraction,
-        resetTime: effectiveFlash5hReset,
-        period: "5h",
-      },
-      {
-        family: "gemini-flash-weekly",
-        label: "Gemini (Weekly)",
-        remainingFraction: effectiveFlashWeeklyFraction,
-        resetTime: effectiveFlashWeeklyReset,
-        period: "weekly",
-      },
-      {
-        family: "claude-5h",
-        label: "Claude & GPT-OSS (5h)",
-        remainingFraction: effectiveClaude5hFraction,
-        resetTime: effectiveClaude5hReset,
-        period: "5h",
-      },
-      {
-        family: "claude-weekly",
-        label: "Claude & GPT-OSS (Weekly)",
-        remainingFraction: effectiveClaudeWeeklyFraction,
-        resetTime: effectiveClaudeWeeklyReset,
-        period: "weekly",
-      },
-    );
-  } else {
-    // Free accounts: only weekly limits (no 5h replenish windows)
-    quotas.push(
-      {
-        family: "gemini-flash-weekly",
-        label: "Gemini (Weekly)",
-        remainingFraction: effectiveFlashWeeklyFraction,
-        resetTime: effectiveFlashWeeklyReset,
-        period: "weekly",
-      },
-      {
-        family: "claude-weekly",
-        label: "Claude & GPT-OSS (Weekly)",
-        remainingFraction: effectiveClaudeWeeklyFraction,
-        resetTime: effectiveClaudeWeeklyReset,
-        period: "weekly",
-      },
-    );
+  if (hasArgon) {
+    quotas.push({
+      family: "gemini-argon",
+      label: "Gemini 4 Argon",
+      remainingFraction: effectiveArgonFraction,
+      resetTime: effectiveArgonReset,
+      period: "weekly",
+    });
   }
+  if (isPlus || gemini5hBucket) {
+    quotas.push({
+      family: "gemini-flash-5h",
+      label: "Gemini (5h)",
+      remainingFraction: effectiveFlash5hFraction,
+      resetTime: effectiveFlash5hReset,
+      period: "5h",
+    });
+  }
+  quotas.push({
+    family: "gemini-flash-weekly",
+    label: "Gemini (Weekly)",
+    remainingFraction: effectiveFlashWeeklyFraction,
+    resetTime: effectiveFlashWeeklyReset,
+    period: "weekly",
+  });
+  if (isPlus || thirdParty5hBucket) {
+    quotas.push({
+      family: "claude-5h",
+      label: "Claude & GPT-OSS (5h)",
+      remainingFraction: effectiveClaude5hFraction,
+      resetTime: effectiveClaude5hReset,
+      period: "5h",
+    });
+  }
+  quotas.push({
+    family: "claude-weekly",
+    label: "Claude & GPT-OSS (Weekly)",
+    remainingFraction: effectiveClaudeWeeklyFraction,
+    resetTime: effectiveClaudeWeeklyReset,
+    period: "weekly",
+  });
 
   lastQuotaFetchedByEmail.set(account.email.toLowerCase(), { account, at: Date.now() });
   return { isPlus, models: resolvedModels, quotas, verificationRequired: false };
