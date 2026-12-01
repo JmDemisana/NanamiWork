@@ -206,7 +206,7 @@ export async function dispatchConfiguredLocalRouterTurn<T>(input: {
         antigravity: latestAntigravity.accounts,
         chatgpt: useChatGptAccountsStore.getState().accounts,
         copilot: useCopilotAccountsStore.getState().accounts,
-        thinkingTier: "medium",
+        thinkingTier: latestAntigravity.thinkingTier,
         options,
         disabledProviders,
         restrictToCloud: input.restrictToCloud,
@@ -219,9 +219,23 @@ export async function dispatchConfiguredLocalRouterTurn<T>(input: {
       }
       if (!host || !settings.hostToken) throw new Error("Local Router cannot verify this computer's engine activity. Nothing was sent.");
       await releaseRouterLease();
-      const lease = await host.acquireLocalRouterLease({ workspaceId: input.workspaceId, sessionId: input.sessionId,
-        providerId: candidate.ref.providerID, modelId: candidate.ref.modelID });
-      if (!/^[a-f0-9]{64}$/.test(lease.id)) throw new Error("Local Router could not secure the engine. Nothing was sent.");
+      let lease: { id: string } | null = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          lease = await host.acquireLocalRouterLease({ workspaceId: input.workspaceId, sessionId: input.sessionId,
+            providerId: candidate.ref.providerID, modelId: candidate.ref.modelID });
+          break;
+        } catch (error) {
+          const code = error && typeof error === "object" ? Reflect.get(error, "code") : undefined;
+          const status = error && typeof error === "object" ? Reflect.get(error, "status") : undefined;
+          const retryableBusy = (status === 409 && code === "local_router_busy")
+            || (error instanceof Error && /local_router_busy|Another message is starting/i.test(error.message));
+          if (!retryableBusy || attempt >= 2) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+          input.assertCurrent?.();
+        }
+      }
+      if (!lease || !/^[a-f0-9]{64}$/.test(lease.id)) throw new Error("Local Router could not secure the engine. Nothing was sent.");
       leaseId = lease.id;
       leasedClient = createClient(input.opencodeBaseUrl, input.workspaceRoot || undefined,
         { token: input.openworkClient.token, mode: "openwork" },

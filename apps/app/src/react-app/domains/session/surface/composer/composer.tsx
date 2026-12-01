@@ -346,14 +346,23 @@ export const ReactSessionComposer = memo(function ReactSessionComposer(props: Co
 
   // Editor submit (Enter, or Cmd/Ctrl+Enter when `queue` is set).
   const handleEditorSubmit = useCallback((options: { queue: boolean }) => {
-    if (!isModelPicked) {
-      props.onModelPickerOpenChange?.(true);
+    const current = latestProps.current;
+    const modelPicked = Boolean(
+      current.selectedModel?.modelID &&
+      current.selectedModel?.providerID &&
+      current.selectedModel.modelID.trim() !== "" &&
+      current.selectedModel.providerID.trim() !== "" &&
+      current.selectedModel.modelID !== "default" &&
+      current.selectedModel.modelID !== "pick-a-model"
+    );
+    if (!modelPicked) {
+      current.onModelPickerOpenChange?.(true);
       return;
     }
-    if (!canSend) return;
-    const current = latestProps.current;
+    const hasContent = current.draft.trim().length > 0 || current.attachments.length > 0;
+    if (!hasContent) return;
     const action = resolveComposerSubmit({
-      hasContent: current.draft.trim().length > 0 || current.attachments.length > 0,
+      hasContent,
       disabled: current.disabled,
       // A helper's conversation sends right away; it cannot queue or steer.
       busy: current.busy && !current.childConversation,
@@ -365,7 +374,7 @@ export const ReactSessionComposer = memo(function ReactSessionComposer(props: Co
     if (action === "send") void current.onSend();
     else if (action === "steer") void current.onSteer();
     else if (action === "queue") void current.onQueue();
-  }, [props.childConversation, props.busy, props.disabled, props.editing, props.draft, props.attachments, props.onSend, props.onSteer, props.onQueue, props.submissionPreparing, props.stopping]);
+  }, []);
 
   const showStop = props.busy && !props.editing;
 
@@ -749,6 +758,7 @@ export const ReactSessionComposer = memo(function ReactSessionComposer(props: Co
 
   // Draft image chip clicked: show it full-size so it can be inspected before sending.
   const [expandedAttachmentId, setExpandedAttachmentId] = useState<string | null>(null);
+  const [failedPreviewIds, setFailedPreviewIds] = useState<Set<string>>(() => new Set());
   const expandedAttachment = props.attachments.find((attachment) => attachment.id === expandedAttachmentId);
 
   const activeMenu = slashOpen ? "slash" : mentionOpen ? "mention" : sessionMenuOpen ? "session" : null;
@@ -838,7 +848,15 @@ export const ReactSessionComposer = memo(function ReactSessionComposer(props: Co
       submissionPreparing: props.submissionPreparing,
       preparingReasons: props.preparingReasons,
     }));
-  });
+  }, [
+    props.disabled,
+    props.disabledReasons,
+    props.busy,
+    props.stopping,
+    canSend,
+    props.submissionPreparing,
+    props.preparingReasons,
+  ]);
 
   useEffect(() => {
     if (!activeItems.length) {
@@ -1439,19 +1457,37 @@ export const ReactSessionComposer = memo(function ReactSessionComposer(props: Co
                     key={attachment.id}
                     className="group relative flex items-center rounded-xl border border-border/70 bg-muted/30 p-1 text-xs text-foreground shadow-xs transition-colors hover:border-border"
                   >
-                    {isImg && attachment.previewUrl ? (
+                    {isImg && attachment.previewUrl && !failedPreviewIds.has(attachment.id) ? (
                       <div className="relative size-14 overflow-hidden rounded-lg">
                         <img
                           src={attachment.previewUrl}
                           alt={attachment.name}
                           className="size-full object-cover cursor-pointer hover:opacity-90 transition-opacity"
                           onClick={() => setExpandedAttachmentId(attachment.id)}
+                          onError={() => {
+                            setFailedPreviewIds((prev) => {
+                              if (prev.has(attachment.id)) return prev;
+                              const next = new Set(prev);
+                              next.add(attachment.id);
+                              return next;
+                            });
+                          }}
                         />
+                        {props.attachmentsUploading ? (
+                          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/60">
+                            <RefreshCw className="size-4 animate-spin text-foreground" />
+                          </div>
+                        ) : null}
                       </div>
                     ) : (
-                      <div className="flex size-14 flex-col items-center justify-center gap-1 rounded-lg bg-muted/60 p-1 text-center">
+                      <div className="relative flex size-14 flex-col items-center justify-center gap-1 rounded-lg bg-muted/60 p-1 text-center">
                         <FileText className="size-5 text-muted-foreground" />
                         <span className="w-12 truncate text-[10px] text-muted-foreground">{attachment.name}</span>
+                        {props.attachmentsUploading ? (
+                          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-background/60">
+                            <RefreshCw className="size-4 animate-spin text-foreground" />
+                          </div>
+                        ) : null}
                       </div>
                     )}
                     <button
@@ -1501,10 +1537,16 @@ export const ReactSessionComposer = memo(function ReactSessionComposer(props: Co
                 //    hijacked pastes that merely contained absolute paths
                 //    like "/Users/..." or pastes longer than 10 lines, which
                 //    was the root cause of "paste into composer is broken".
-                const files = Array.from(event.clipboardData?.files ?? []);
-                if (files.length) {
+                const directFiles = Array.from(event.clipboardData?.files ?? []);
+                const itemFiles = directFiles.length
+                  ? directFiles
+                  : Array.from(event.clipboardData?.items ?? [])
+                      .filter((item) => item.kind === "file")
+                      .map((item) => item.getAsFile())
+                      .filter((file): file is File => file !== null);
+                if (itemFiles.length) {
                   event.preventDefault();
-                  void addAttachments(files, editorRef.current?.draftOffsetAtSelection() ?? undefined);
+                  void addAttachments(itemFiles, editorRef.current?.draftOffsetAtSelection() ?? undefined);
                   return;
                 }
 
@@ -1525,7 +1567,8 @@ export const ReactSessionComposer = memo(function ReactSessionComposer(props: Co
                 // duplicate that here.
               }}
               onDragOver={(event) => {
-                if (event.dataTransfer?.files?.length) {
+                const types = Array.from(event.dataTransfer?.types ?? []);
+                if (types.includes("Files") || Boolean(event.dataTransfer?.files?.length)) {
                   event.preventDefault();
                   if (!dropzoneActive) setDropzoneActive(true);
                 }

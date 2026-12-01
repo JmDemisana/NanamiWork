@@ -68,6 +68,24 @@ export const DEFAULT_CHATGPT_MODELS: readonly ChatGptModelItem[] = [
 
 export const PLUS_CHATGPT_MODELS: readonly ChatGptModelItem[] = [
   {
+    modelID: "gpt-6.2-astra",
+    displayName: "GPT-6.2 Astra",
+    contextLimit: 400000,
+    outputLimit: 128000,
+    supportsReasoning: true,
+    remainingFraction: null,
+    resetTime: null,
+  },
+  {
+    modelID: "gpt-6.2-sol",
+    displayName: "GPT-6.2 Sol",
+    contextLimit: 400000,
+    outputLimit: 128000,
+    supportsReasoning: true,
+    remainingFraction: null,
+    resetTime: null,
+  },
+  {
     modelID: "gpt-6.1-sol",
     displayName: "GPT-6.1 Sol",
     contextLimit: 400000,
@@ -254,6 +272,26 @@ const CODEX_MODEL_VARIANTS = {
 };
 
 const CODEX_PROVIDER_MODELS_CONFIG = {
+  "gpt-6.2-astra": {
+    id: "gpt-6.2-astra",
+    name: "GPT-6.2 Astra",
+    reasoning: true,
+    tool_call: true,
+    attachment: true,
+    limit: { context: 400000, input: 272000, output: 128000 },
+    modalities: { input: ["text", "image", "pdf"], output: ["text"] },
+    variants: CODEX_MODEL_VARIANTS,
+  },
+  "gpt-6.2-sol": {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    tool_call: true,
+    attachment: true,
+    limit: { context: 400000, input: 272000, output: 128000 },
+    modalities: { input: ["text", "image", "pdf"], output: ["text"] },
+    variants: CODEX_MODEL_VARIANTS,
+  },
   "gpt-6.1-sol": {
     id: "gpt-6.1-sol",
     name: "GPT-6.1 Sol",
@@ -1225,7 +1263,7 @@ const server = http.createServer(async (req, res) => {
     let accountId = '';
     try {
       const jwt = tokens.id_token || tokens.access_token || '';
-      const payload = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64').toString('utf8'));
+      const payload = JSON.parse(Buffer.from(jwt.split('.')[1] || '', 'base64url').toString('utf8'));
       accountId = payload.chatgpt_account_id || (payload['https://api.openai.com/auth'] && payload['https://api.openai.com/auth'].chatgpt_account_id) || '';
     } catch {}
 
@@ -1345,7 +1383,7 @@ const cfgDir=process.env.OPENCODE_CONFIG_DIR||path.join(home,'.config','nanamiwo
 fs.mkdirSync(cfgDir,{recursive:true});
 const codexAccFile=path.join(cfgDir,'codex-accounts.json'),pendingFile=path.join(cfgDir,'codex-pending-oauth.json'),jsoncFile=path.join(cfgDir,'opencode.jsonc'),jsonFile=path.join(cfgDir,'opencode.json');
 const ocShareAuthFile=path.join(process.env.XDG_DATA_HOME||path.join(cfgDir,'data'),'opencode','auth.json');
-const decode=(t)=>{try{const p=JSON.parse(Buffer.from(String(t||'').split('.')[1],'base64').toString('utf8')),pr=p['https://api.openai.com/profile']||{},au=p['https://api.openai.com/auth']||{};return{email:p.email||pr.email||'',planType:au.chatgpt_plan_type||p.chatgpt_plan_type||'free',accountId:au.chatgpt_account_id||p.chatgpt_account_id||''};}catch{return{};}};
+const decode=(t)=>{try{const p=JSON.parse(Buffer.from(String(t||'').split('.')[1]||'','base64url').toString('utf8')),pr=p['https://api.openai.com/profile']||{},au=p['https://api.openai.com/auth']||{};return{email:p.email||pr.email||'',planType:au.chatgpt_plan_type||p.chatgpt_plan_type||'free',accountId:au.chatgpt_account_id||p.chatgpt_account_id||''};}catch{return{};}};
 let meta={activeEmail:'',deletedAtByEmail:{},accounts:[]};
 for(const f of[codexAccFile,jsoncFile,jsonFile]){if(fs.existsSync(f)){try{const d=parseJ(fs.readFileSync(f,'utf8')),cx=d.x_nanami_codex||d;if(cx.deletedAtByEmail)meta.deletedAtByEmail={...meta.deletedAtByEmail,...cx.deletedAtByEmail};if(Array.isArray(cx.accounts)){for(const a of cx.accounts){if(a&&a.email&&(a.accessToken||a.apiKey)&&!meta.accounts.some(e=>e.email.toLowerCase()===a.email.toLowerCase()))meta.accounts.push(a);}}if(!meta.activeEmail&&cx.activeEmail)meta.activeEmail=cx.activeEmail;}catch{}}}
 const upsert=(acc,act)=>{if(!acc||!acc.email||!acc.accessToken)return;const k=acc.email.toLowerCase();if(action&&action.type==='confirm')delete meta.deletedAtByEmail[k];else if(meta.deletedAtByEmail[k])return;const i=meta.accounts.findIndex(a=>a.email.toLowerCase()===k);if(i>=0)meta.accounts[i]={...meta.accounts[i],...acc};else meta.accounts.push(acc);if(act||!meta.activeEmail)meta.activeEmail=acc.email;};
@@ -1355,8 +1393,8 @@ if(action&&action.type==='delete'&&action.email){const dk=action.email.toLowerCa
 const act=meta.accounts.find(a=>a.email.toLowerCase()===(meta.activeEmail||'').toLowerCase())||meta.accounts[0];
 if(act){meta.activeEmail=act.email;if(act.accessToken){try{fs.mkdirSync(path.dirname(ocShareAuthFile),{recursive:true});const oc=fs.existsSync(ocShareAuthFile)?parseJ(fs.readFileSync(ocShareAuthFile,'utf8')):{};oc.openai={type:'oauth',refresh:act.refreshToken||'',access:act.accessToken,expires:Date.now()+3600000,...(act.accountId?{accountId:act.accountId}:{})};fs.writeFileSync(ocShareAuthFile,JSON.stringify(oc,null,2),'utf8');}catch{}}}
 fs.writeFileSync(codexAccFile,JSON.stringify(meta,null,2)+'\\n','utf8');
-const mDef=(n)=>({name:n,limit:{context:400000,output:128000},modalities:{input:['text','image'],output:['text']}});
-const codexModels={'gpt-6.1-sol':mDef('GPT-6.1 Sol'),'gpt-6-astra':mDef('GPT-6 Astra'),'gpt-6.1-terra':mDef('GPT-6.1 Terra'),'gpt-6-sol':mDef('GPT-6 Sol'),'gpt-6-luna':mDef('GPT-6 Luna'),'gpt-5.6-sol':mDef('GPT-5.6 Sol'),'gpt-5.6-terra':mDef('GPT-5.6 Terra'),'gpt-5.6-luna':mDef('GPT-5.6 Luna')};
+const mDef=(n)=>({name:n,limit:{context:400000,output:128000},modalities:{input:['text','image','pdf'],output:['text']}});
+const codexModels={'gpt-6.2-astra':mDef('GPT-6.2 Astra'),'gpt-6.2-sol':mDef('GPT-6.2 Sol'),'gpt-6.1-sol':mDef('GPT-6.1 Sol'),'gpt-6-astra':mDef('GPT-6 Astra'),'gpt-6.1-terra':mDef('GPT-6.1 Terra'),'gpt-6-sol':mDef('GPT-6 Sol'),'gpt-6-luna':mDef('GPT-6 Luna'),'gpt-5.6-sol':mDef('GPT-5.6 Sol'),'gpt-5.6-terra':mDef('GPT-5.6 Terra'),'gpt-5.6-luna':mDef('GPT-5.6 Luna')};
 for(const f of[jsoncFile,jsonFile]){if(fs.existsSync(f)){try{const cfg=parseJ(fs.readFileSync(f,'utf8'));cfg.x_nanami_codex=meta;if(!Array.isArray(cfg.enabled_providers))cfg.enabled_providers=['nanami','google','openai','github-copilot'];else if(!cfg.enabled_providers.includes('openai'))cfg.enabled_providers.push('openai');if(!cfg.provider)cfg.provider={};if(!cfg.provider.openai||!cfg.provider.openai.options||!cfg.provider.openai.options.apiKey)cfg.provider.openai={name:'OpenAI / ChatGPT',models:codexModels};fs.writeFileSync(f,JSON.stringify(cfg,null,2)+'\\n','utf8');}catch{}}}
 `.trim();
 
@@ -1376,7 +1414,10 @@ for(const f of[jsoncFile,jsonFile]){if(fs.existsSync(f)){try{const cfg=parseJ(fs
         unsub?.();
         resolve();
       };
-      const timer = setTimeout(done, 1500);
+      const timer = setTimeout(() => {
+        void terminal.kill?.(terminalId);
+        done();
+      }, 5000);
       const unsub = terminal.onExit?.((payload) => {
         if (payload.terminalId === terminalId) {
           done();
@@ -1411,39 +1452,13 @@ async function saveOpenAiConfig(apiKey: string) {
   }
 
   const openaiProviderConfig = {
-    npm: "@ai-sdk/openai-compatible",
+    npm: "@ai-sdk/openai",
     name: "OpenAI / ChatGPT",
     options: {
       baseURL: "https://api.openai.com/v1",
       apiKey: apiKey.trim(),
     },
-    models: {
-      "gpt-4o": {
-        name: "GPT-4o",
-        limit: { context: 128000, output: 4096 },
-        capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
-      },
-      "gpt-4o-mini": {
-        name: "GPT-4o mini",
-        limit: { context: 128000, output: 4096 },
-        capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
-      },
-      o1: {
-        name: "o1",
-        limit: { context: 200000, output: 100000 },
-        capabilities: {
-          tools: true,
-          reasoning: true,
-          input: ["text", "image"],
-          output: ["text"],
-        },
-      },
-      "o3-mini": {
-        name: "o3-mini",
-        limit: { context: 200000, output: 100000 },
-        capabilities: { tools: true, reasoning: true, input: ["text"], output: ["text"] },
-      },
-    },
+    models: CODEX_PROVIDER_MODELS_CONFIG,
   };
 
   const edits = modify(raw, ["provider", "openai"], openaiProviderConfig, {

@@ -45,6 +45,8 @@ type SyncStreamLifecycleOptions = {
   authRetryInitialDelayMs?: number;
   authRetryMaxDelayMs?: number;
   staleStreamMs?: number;
+  idleStaleStreamMs?: number;
+  isActive?: () => boolean;
   watchdogIntervalMs?: number;
 };
 
@@ -66,6 +68,8 @@ export function startSyncStreamLifecycle(options: SyncStreamLifecycleOptions): S
   const authRetryInitialDelayMs = options.authRetryInitialDelayMs ?? 5_000;
   const authRetryMaxDelayMs = options.authRetryMaxDelayMs ?? 60_000;
   const staleStreamMs = options.staleStreamMs ?? 30_000;
+  const idleStaleStreamMs = options.idleStaleStreamMs ?? 5 * 60_000;
+  const isActive = options.isActive ?? (() => true);
   const watchdogIntervalMs = options.watchdogIntervalMs ?? 10_000;
   const isAuthError = options.isAuthError ?? (() => false);
 
@@ -164,7 +168,8 @@ export function startSyncStreamLifecycle(options: SyncStreamLifecycleOptions): S
     if (disposed || controller.signal.aborted || retryTimer) return;
     const active = activeConnectionController;
     if (!active || active.signal.aborted) return;
-    if (Date.now() - lastEventAt < staleStreamMs) return;
+    const threshold = isActive() ? staleStreamMs : idleStaleStreamMs;
+    if (Date.now() - lastEventAt < threshold) return;
     active.abort();
     scheduleRetry("stale");
   }, watchdogIntervalMs);

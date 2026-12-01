@@ -43,12 +43,16 @@ export function pendingMessageParts(text: string, attachments: ComposerAttachmen
   let attachmentsReady = true;
   for (const attachment of attachments) {
     const filename = resolveAttachmentFileMetadata(attachment.file).filename;
-    // Compression can change an image's extension, but never its submitted bytes here.
-    const compressedFilename = attachment.kind === "image"
-      ? resolveAttachmentFileMetadata({ name: `${attachment.file.name.replace(/\.[^.]+$/, "") || "image"}.jpg`, type: "image/jpeg" }).filename
+    // Compression can change an image's extension to .jpg or .webp, but never its submitted bytes here.
+    const stem = attachment.file.name.replace(/\.[^.]+$/, "") || "image";
+    const compressedJpgFilename = attachment.kind === "image"
+      ? resolveAttachmentFileMetadata({ name: `${stem}.jpg`, type: "image/jpeg" }).filename
+      : filename;
+    const compressedWebpFilename = attachment.kind === "image"
+      ? resolveAttachmentFileMetadata({ name: `${stem}.webp`, type: "image/webp" }).filename
       : filename;
     const index = serverParts.findIndex((part, index) => !matched.has(index) && part.type === "file"
-      && (part.filename === filename || part.filename === compressedFilename));
+      && (part.filename === filename || part.filename === compressedJpgFilename || part.filename === compressedWebpFilename));
     if (index >= 0) matched.add(index);
     const part = serverParts[index];
     const usable = part?.type === "file" && (attachment.kind === "image"

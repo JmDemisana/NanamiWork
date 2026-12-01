@@ -56,6 +56,8 @@ type WatchedSession = {
   releaseSessionSync: () => void;
   unsubscribeDrain: () => void;
   initialStatusController: AbortController;
+  initialStatusRetryTimer: ReturnType<typeof setTimeout> | null;
+  initialStatusAttempts: number;
   probeController: AbortController | null;
   probeTimer: ReturnType<typeof setTimeout> | null;
   lastObservedStatus: SessionStatus | null;
@@ -252,6 +254,22 @@ function revokeAttachmentPreview(attachment: { previewUrl?: string }) {
   URL.revokeObjectURL(attachment.previewUrl);
 }
 
+function revokeUnownedAttachmentPreviews(attachments: readonly { previewUrl?: string }[]) {
+  const state = useComposerStateStore.getState();
+  const retained = [
+    ...Object.values(state.sessions),
+    ...Object.values(state.failedDrafts).flat(),
+    ...Object.values(state.queuedDrafts).flat().map((item) => item.draft),
+    ...Object.values(state.pendingMessages).flat().map((item) => item.draft),
+  ].flatMap((item) => item.attachments);
+  for (const attachment of attachments) {
+    if (!attachment.previewUrl) continue;
+    if (!retained.some((item) => item.previewUrl === attachment.previewUrl)) {
+      revokeAttachmentPreview(attachment);
+    }
+  }
+}
+
 function armObservationProbe(watched: WatchedSession) {
   if (watchedSessions.get(watched.sessionId) !== watched) return;
   if (watched.probeTimer !== null) {
@@ -276,15 +294,17 @@ function armObservationProbe(watched: WatchedSession) {
     void (async () => {
       const phase = getQueuedDrainState(watched.sessionId).phase;
       if (phase.kind === "admission_unknown") {
-        const client = createClient(watched.context.opencodeBaseUrl, watched.context.workspaceRoot || undefined, {
+        const createEngineClient = isOpencodeV2BaseUrl(watched.context.opencodeBaseUrl) ? createClientV2 : createClient;
+        const client = createEngineClient(watched.context.opencodeBaseUrl, watched.context.workspaceRoot || undefined, {
           token: watched.context.openworkToken, mode: "openwork",
         });
         const admission = await readPromptAdmission(client, watched.sessionId, phase.messageID);
         if (watchedSessions.get(watched.sessionId) !== watched) return;
         if (admission === "accepted") {
-          getComposerQueuedDrafts(useComposerStateStore.getState(), watched.sessionId)
-            .find((item) => item.id === phase.itemId)?.draft.attachments.forEach(revokeAttachmentPreview);
+          const acceptedAttachments = getComposerQueuedDrafts(useComposerStateStore.getState(), watched.sessionId)
+            .find((item) => item.id === phase.itemId)?.draft.attachments ?? [];
           useComposerStateStore.getState().removeQueuedDraft(watched.sessionId, phase.itemId);
+          revokeUnownedAttachmentPreviews(acceptedAttachments);
           dispatchQueuedDrain(watched.sessionId, {
             type: "admission_observed", itemId: phase.itemId, messageID: phase.messageID, at: Date.now(),
           });
@@ -345,6 +365,7 @@ function releaseWatchedSession(watched: WatchedSession, clearContext: boolean) {
   if (watchedSessions.get(watched.sessionId) === watched) {
     watchedSessions.delete(watched.sessionId);
   }
+  if (watched.initialStatusRetryTimer !== null) clearTimeout(watched.initialStatusRetryTimer);
   if (watched.probeTimer !== null) clearTimeout(watched.probeTimer);
   watched.initialStatusController.abort();
   watched.probeController?.abort();
@@ -352,6 +373,29 @@ function releaseWatchedSession(watched: WatchedSession, clearContext: boolean) {
   watched.releaseSessionSync();
   watched.releaseWorkspaceSync();
   if (clearContext) clearQueuedSendContext(watched.sessionId);
+}
+
+function probeInitialSessionStatus(watched: WatchedSession) {
+  if (watchedSessions.get(watched.sessionId) !== watched || watched.lastObservedStatus !== null) return;
+  const controller = new AbortController();
+  watched.initialStatusController = controller;
+  void composeNativeSessionSnapshot(
+    { opencodeBaseUrl: watched.context.opencodeBaseUrl, token: watched.context.openworkToken },
+    watched.sessionId,
+    { limit: 140, signal: controller.signal },
+  ).then((snapshot) => {
+    if (watchedSessions.get(watched.sessionId) !== watched) return;
+    if (watched.lastObservedStatus === null) handleObservedStatus(watched, snapshot.status);
+  }).catch(() => {
+    if (watchedSessions.get(watched.sessionId) !== watched || watched.lastObservedStatus !== null) return;
+    if (watched.initialStatusRetryTimer !== null || watched.initialStatusAttempts >= 5) return;
+    watched.initialStatusAttempts += 1;
+    const delayMs = Math.min(15_000, 3_000 * 2 ** (watched.initialStatusAttempts - 1));
+    watched.initialStatusRetryTimer = setTimeout(() => {
+      watched.initialStatusRetryTimer = null;
+      probeInitialSessionStatus(watched);
+    }, delayMs);
+  });
 }
 
 function watchSession(sessionId: string, context: QueuedSendContext) {
@@ -363,6 +407,8 @@ function watchSession(sessionId: string, context: QueuedSendContext) {
     releaseSessionSync: () => {},
     unsubscribeDrain: () => {},
     initialStatusController,
+    initialStatusRetryTimer: null,
+    initialStatusAttempts: 0,
     probeController: null,
     probeTimer: null,
     lastObservedStatus: null,
@@ -391,15 +437,7 @@ function watchSession(sessionId: string, context: QueuedSendContext) {
   });
   armObservationProbe(watched);
 
-  void composeNativeSessionSnapshot(
-    { opencodeBaseUrl: context.opencodeBaseUrl, token: context.openworkToken },
-    sessionId,
-    { limit: 140, signal: initialStatusController.signal },
-  ).then((snapshot) => {
-    if (watched.lastObservedStatus === null) handleObservedStatus(watched, snapshot.status);
-  }).catch(() => {
-    // The live workspace stream remains authoritative if this initial read fails.
-  });
+  probeInitialSessionStatus(watched);
 }
 
 function reconcileWatchedSessions() {
@@ -477,12 +515,11 @@ async function attemptDrain(sessionId: string) {
       terminalObserved: draft.mode === "shell",
       deferredMessageID: draft.command ? draft.messageId : undefined,
     });
-    if (outcome === "cancelled" && nextItem.steer) return;
-    draft.attachments.forEach(revokeAttachmentPreview);
     if (outcome === "cancelled") {
-      useComposerStateStore.getState().clearQueuedDrafts(sessionId);
+      // Preserve queued drafts and attachments on transient cancellations.
       return;
     }
+    revokeUnownedAttachmentPreviews(draft.attachments);
     if (getQueuedSendGeneration(sessionId) !== generation) return;
     useSessionActivityStore.getState().setRunStatus(
       context.workspaceId,
@@ -504,7 +541,7 @@ async function attemptDrain(sessionId: string) {
       });
     } else if (getQueuedSendGeneration(sessionId) !== generation) {
       dispatchQueuedDrain(sessionId, { type: "send_result", itemId: nextItem.id, outcome: "cancelled", at: Date.now() });
-      draft.attachments.forEach(revokeAttachmentPreview);
+      revokeUnownedAttachmentPreviews(draft.attachments);
     } else {
       dispatchQueuedDrain(sessionId, { type: "send_error", itemId: nextItem.id });
       // The unaccepted row is still queued for explicit retry or draft recovery.

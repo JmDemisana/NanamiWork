@@ -46,8 +46,8 @@ Each instance is saved as a separate provider in your global `opencode.json`:
         "apiKey": "${ANTIGRAVITY_BRIDGE_TOKEN}"
       },
       "models": {
-        "gemini-3.8-flash": {
-          "name": "Gemini 3.8 Flash"
+        "gemini-4-neon": {
+          "name": "Gemini 4 Neon"
         }
       }
     },
@@ -59,8 +59,8 @@ Each instance is saved as a separate provider in your global `opencode.json`:
         "apiKey": "${ANTIGRAVITY_WORK_TOKEN}"
       },
       "models": {
-        "gemini-3.8-flash": {
-          "name": "Gemini 3.8 Flash"
+        "gemini-4-neon": {
+          "name": "Gemini 4 Neon"
         }
       }
     }

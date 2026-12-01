@@ -1091,13 +1091,11 @@ function restoreStoppedQueue(sessionId: string) {
       ...stoppedQueue.map(({ draft: queued }) =>
         /\[pasted text [^\]]+\]/.test(queued.text) ? queued.resolvedText ?? queued.text : queued.text),
     ].filter((text) => text.trim().length > 0).join("\n\n");
-    const referenced = new Set([...restoredText.matchAll(/\[attachment ([^\]]+)\]/g)].map((match) => match[1]));
     const restoredAttachments = stoppedQueue.flatMap((item) => item.draft.attachments);
-    restoredAttachments.filter((attachment) => !referenced.has(attachment.id)).forEach(revokeAttachmentPreview);
     composerState.setDraft(sessionId, restoredText);
     composerState.setAttachments(sessionId, [
       ...getComposerAttachments(composerState, sessionId),
-      ...restoredAttachments.filter((attachment) => referenced.has(attachment.id)),
+      ...restoredAttachments,
     ]);
   }
   composerState.clearQueuedDrafts(sessionId);

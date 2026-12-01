@@ -51,7 +51,8 @@ export const OpenWorkGatewayQuota = async () => ({
 
       config.enabled_providers ??= ["google", "openai", "github-copilot"];
       config.disabled_providers ??= ["opencode", "azure", "openwork-free", "anthropic", "nanami"];
-      if (record(config.provider)) {
+      const nanamiEnabled = Array.isArray(config.enabled_providers) && config.enabled_providers.includes("nanami");
+      if (record(config.provider) && !nanamiEnabled) {
         delete config.provider.nanami;
       }
       const copilotProv = record(config.provider) ? config.provider["github-copilot"] : undefined;
@@ -78,6 +79,8 @@ export const OpenWorkGatewayQuota = async () => ({
         variants: cVar,
       });
       const codexModels = {
+        "gpt-6.2-astra": cMod("gpt-6.2-astra", "GPT-6.2-Astra"),
+        "gpt-6.2-sol": cMod("gpt-6.2-sol", "GPT-6.2-Sol"),
         "gpt-6.1-sol": cMod("gpt-6.1-sol", "GPT-6.1-Sol"),
         "gpt-6-astra": cMod("gpt-6-astra", "GPT-6-Astra"),
         "gpt-6.1-terra": cMod("gpt-6.1-terra", "GPT-6.1-Terra"),
@@ -180,10 +183,10 @@ export const OpenWorkGatewayQuota = async () => ({
                 apiKey: copilotToken || oauth,
                 ...(oauth ? { fetch: createCopilotOAuthFetch(oauth, { token: copilotToken, expiresAt: typeof activeCopilot.expiresAt === "number" ? activeCopilot.expiresAt : undefined }) } : {}),
                 headers: {
-                  "User-Agent": "opencode/1.0.0",
+                  "User-Agent": "opencode/1.2.10",
                   "X-GitHub-Api-Version": "2026-06-01",
-                  "Editor-Version": "vscode/1.96.2",
-                  "Editor-Plugin-Version": "copilot-chat/0.22.4",
+                  "Editor-Version": "vscode/1.106.0",
+                  "Editor-Plugin-Version": "copilot-chat/0.32.0",
                   "Copilot-Integration-Id": "vscode-chat",
                   "Openai-Organization": "github-copilot",
                   "Openai-Intent": "conversation-edits",
@@ -347,7 +350,9 @@ export const OpenWorkGatewayQuota = async () => ({
           writeConfigSection(f, "x_nanami_antigravity", nextMeta);
         }
       }
-    } catch {}
+    } catch (err) {
+      console.warn("[openwork-gateway-quota] Account/provider config sync failed:", err);
+    }
     for (const [id, provider] of Object.entries(config.provider ?? {})) {
       if (!record(provider)) continue;
       const models = openWorkModelsBase(id, record(provider.options) ? provider.options.baseURL ?? provider.api : provider.api);

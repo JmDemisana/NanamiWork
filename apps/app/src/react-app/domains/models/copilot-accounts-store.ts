@@ -146,7 +146,7 @@ async function fetchCopilotQuotaInfo(oauthToken: string): Promise<{
         headers: {
           "Authorization": `token ${oauthToken}`,
           "Accept": "application/json",
-          "User-Agent": "GithubCopilot/1.155.0",
+          "User-Agent": "GithubCopilot/1.300.0",
         },
       },
       15000,
@@ -340,10 +340,10 @@ async function writeNanamiCopilotMeta(
           baseURL: "https://api.githubcopilot.com",
           apiKey: activeAccount.copilotToken || activeAccount.oauthToken,
           headers: {
-            "User-Agent": "opencode/1.0.0",
+            "User-Agent": "opencode/1.2.10",
             "X-GitHub-Api-Version": "2026-06-01",
-            "Editor-Version": "vscode/1.96.2",
-            "Editor-Plugin-Version": "copilot-chat/0.22.4",
+            "Editor-Version": "vscode/1.106.0",
+            "Editor-Plugin-Version": "copilot-chat/0.32.0",
             "Copilot-Integration-Id": "vscode-chat",
             "Openai-Organization": "github-copilot",
             "Openai-Intent": "conversation-edits",
@@ -887,7 +887,7 @@ async function setupCopilotIntegration(oauthToken: string) {
         headers: {
           "Authorization": `token ${oauthToken}`,
           "Accept": "application/json",
-          "User-Agent": "GithubCopilot/1.155.0",
+          "User-Agent": "GithubCopilot/1.300.0",
         },
       },
       15000,

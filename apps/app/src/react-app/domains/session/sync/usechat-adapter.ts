@@ -1,6 +1,5 @@
 /** @jsxImportSource react */
 import { contextUsageFromInfo } from "./context-usage";
-/** @jsxImportSource react */
 import type { UIMessage } from "ai";
 import { replyModelFromInfo } from "./reply-model";
 import type { FilePart, Part, TextPart, ToolPart } from "@opencode-ai/sdk/v2/client";

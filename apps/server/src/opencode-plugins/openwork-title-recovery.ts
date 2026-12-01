@@ -7,12 +7,16 @@ const DEADLINE_MS = 60_000;
 const MAX_ERROR_BYTES = 16_384;
 const MAX_TITLE_REQUEST_BYTES = 1_048_576;
 const ANTIGRAVITY_SMALL_MODELS = [
+  "antigravity-gemini-4-hydrogen-low",
+  "antigravity-gemini-4-hydrogen-tiered-low",
+  "antigravity-gemini-4-neon-low",
+  "antigravity-gemini-4-neon-tiered-low",
   "antigravity-gemini-3.8-flash-low",
   "antigravity-gemini-3.8-flash-tiered-low",
   "antigravity-gemini-3.8-flash-medium",
   "antigravity-gemini-3-flash",
 ];
-const COPILOT_SMALL_MODELS = ["gpt-4.1", "gpt-5-mini", "gpt-4.1-mini", "gpt-4o-mini"];
+const COPILOT_SMALL_MODELS = ["gpt-4.1", "gpt-5-mini"];
 
 type SmallModel = { id: string; providerID: string; status?: string };
 type SmallModelProvider = {

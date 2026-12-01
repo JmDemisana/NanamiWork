@@ -8,6 +8,8 @@ import { appendAgentInstructions, createInstructionSection } from "./agent-instr
 const MAX_OUTPUT_CHARS = 12_000;
 const MAX_TASKS = 64;
 const WAKEUP_TAIL_CHARS = 3_500;
+const RESUMING_SESSION_TTL_MS = 120_000;
+const MAX_WAKEUP_RETRIES = 3;
 
 const BACKGROUND_TASK_INSTRUCTIONS = `## Reactive background tasks
 - Waiting for a long command (builds, test suites, installers, downloads, CI watchers, or scripts taking more than a few seconds) is NOT AI work. Use \`run_background_task\` instead of blocking the turn with \`bash\`.
@@ -33,6 +35,7 @@ type BackgroundTask = {
   output: string;
   returnedAsRunning: boolean;
   notified: boolean;
+  notifyAttempts: number;
   stopRequested: boolean;
   exited: Promise<void>;
   child: ChildProcess | null;
@@ -234,6 +237,16 @@ function completionPart(task: BackgroundTask): WakeupRequest["body"]["parts"][nu
   };
 }
 
+function isTransientWakeupError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const status = Reflect.get(error, "status") ?? Reflect.get(error, "statusCode");
+  if (typeof status === "number" && [408, 409, 429, 502, 503, 504].includes(status)) return true;
+  const code = Reflect.get(error, "code");
+  if (typeof code === "string" && ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE"].includes(code)) return true;
+  const message = error instanceof Error ? error.message : String(Reflect.get(error, "message") ?? "");
+  return /\b(409|429|502|503|504|local_router_busy|ECONNREFUSED|ECONNRESET)\b/i.test(message);
+}
+
 // Only export the factory: OpenCode treats every export as a plugin.
 export const OpenWorkBackgroundTasks = async (factoryInput?: PluginFactoryInput) => {
   const tasks = new Map<string, BackgroundTask>();
@@ -241,8 +254,38 @@ export const OpenWorkBackgroundTasks = async (factoryInput?: PluginFactoryInput)
   const defaultDirectory = factoryInput?.directory;
   const busySessions = new Set<string>();
   const dispatchingSessions = new Set<string>();
-  const resumingSessions = new Set<string>();
+  const resumingSessions = new Map<string, number>();
+  const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let disposed = false;
+
+  const isResuming = (sessionID: string) => {
+    const startedAt = resumingSessions.get(sessionID);
+    if (startedAt === undefined) return false;
+    if (Date.now() - startedAt > RESUMING_SESSION_TTL_MS) {
+      resumingSessions.delete(sessionID);
+      return false;
+    }
+    return true;
+  };
+
+  const clearRetryTimer = (sessionID: string) => {
+    const timer = retryTimers.get(sessionID);
+    if (timer) {
+      clearTimeout(timer);
+      retryTimers.delete(sessionID);
+    }
+  };
+
+  const scheduleNotifyRetry = (sessionID: string, attempt: number) => {
+    if (disposed || retryTimers.has(sessionID)) return;
+    const delayMs = Math.min(10_000, 2_000 * 2 ** Math.max(0, attempt - 1));
+    const timer = setTimeout(() => {
+      retryTimers.delete(sessionID);
+      void notifySession(sessionID);
+    }, delayMs);
+    timer.unref?.();
+    retryTimers.set(sessionID, timer);
+  };
 
   const pruneFinishedTasks = () => {
     if (tasks.size <= MAX_TASKS) return;
@@ -260,11 +303,12 @@ export const OpenWorkBackgroundTasks = async (factoryInput?: PluginFactoryInput)
 
   const notifySession = async (sessionID: string) => {
     const session = client?.session;
-    if (!session || disposed || busySessions.has(sessionID) || resumingSessions.has(sessionID)
+    if (!session || disposed || busySessions.has(sessionID) || isResuming(sessionID)
       || dispatchingSessions.has(sessionID)) return;
     const ready = pendingNotifications(sessionID);
     const first = ready[0];
     if (!first) return;
+    clearRetryTimer(sessionID);
     dispatchingSessions.add(sessionID);
     let dispatched = false;
     const request: SessionRequest = {
@@ -295,18 +339,28 @@ export const OpenWorkBackgroundTasks = async (factoryInput?: PluginFactoryInput)
       const noReply = pending.every((task) => task.status === "stopped");
       const send = noReply ? session.prompt ?? session.promptAsync : session.promptAsync;
       if (!send) return;
-      for (const task of pending) task.notified = true;
+      for (const task of pending) {
+        task.notified = true;
+        task.notifyAttempts += 1;
+      }
       dispatched = true;
-      if (!noReply) resumingSessions.add(sessionID);
+      if (!noReply) resumingSessions.set(sessionID, Date.now());
       try {
         await send.call(session, {
           ...request,
           body: { ...context, ...(noReply ? { noReply } : {}), parts: pending.map(completionPart) },
         });
-      } catch {
-        // Do not replay an ambiguous admission. A duplicate could launch an
-        // extra response. The terminal result is still available to the agent.
+      } catch (error) {
         resumingSessions.delete(sessionID);
+        if (isTransientWakeupError(error)) {
+          const retryable = pending.filter((task) => task.notifyAttempts < MAX_WAKEUP_RETRIES);
+          if (retryable.length > 0) {
+            for (const task of retryable) task.notified = false;
+            dispatched = false;
+            const maxAttempt = Math.max(...retryable.map((task) => task.notifyAttempts));
+            scheduleNotifyRetry(sessionID, maxAttempt);
+          }
+        }
       }
     } finally {
       dispatchingSessions.delete(sessionID);
@@ -326,6 +380,7 @@ export const OpenWorkBackgroundTasks = async (factoryInput?: PluginFactoryInput)
       const event = parsed.data.event;
       if (event.type === "session.deleted") {
         const sessionID = event.properties.info.id;
+        clearRetryTimer(sessionID);
         busySessions.delete(sessionID);
         resumingSessions.delete(sessionID);
         for (const task of tasks.values()) {
@@ -349,6 +404,8 @@ export const OpenWorkBackgroundTasks = async (factoryInput?: PluginFactoryInput)
     },
     async dispose() {
       disposed = true;
+      for (const timer of retryTimers.values()) clearTimeout(timer);
+      retryTimers.clear();
       await Promise.all([...tasks.values()].filter((task) => task.child).map((task) => {
         task.stopRequested = true;
         return killProcessTree(task);
@@ -424,6 +481,7 @@ export const OpenWorkBackgroundTasks = async (factoryInput?: PluginFactoryInput)
             output: "",
             returnedAsRunning: false,
             notified: false,
+            notifyAttempts: 0,
             stopRequested: false,
             exited,
             child,
@@ -431,6 +489,16 @@ export const OpenWorkBackgroundTasks = async (factoryInput?: PluginFactoryInput)
 
           tasks.set(id, task);
           pruneFinishedTasks();
+
+          const settleTask = (status: TaskStatus, code: number | null) => {
+            if (task.status !== "running") return;
+            task.status = status;
+            task.exitCode = code;
+            task.finishedAt = Date.now();
+            task.child = null;
+            markExited();
+            if (task.returnedAsRunning) void notifySession(sessionID);
+          };
 
           child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
             task.output = appendTail(task.output, String(chunk));
@@ -441,14 +509,10 @@ export const OpenWorkBackgroundTasks = async (factoryInput?: PluginFactoryInput)
 
           child.once("error", (err) => {
             task.output = appendTail(task.output, `\nProcess error: ${err.message}\n`);
+            settleTask(task.stopRequested ? "stopped" : "failed", null);
           });
           child.once("close", (code) => {
-            task.status = task.stopRequested ? "stopped" : code === 0 ? "completed" : "failed";
-            task.exitCode = code;
-            task.finishedAt = Date.now();
-            task.child = null;
-            markExited();
-            if (task.returnedAsRunning) void notifySession(sessionID);
+            settleTask(task.stopRequested ? "stopped" : code === 0 ? "completed" : "failed", code);
           });
 
           const abort = () => {

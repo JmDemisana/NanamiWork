@@ -10,6 +10,7 @@ export type LocalRouterStrategy =
   | "model-order"
   | "account-order"
   | "round-robin"
+  | "latest-reset"
   | "never-used"
   | "nearest-reset"
   | "highest-quota"
@@ -52,7 +53,7 @@ export const LOCAL_ROUTER_STRATEGIES: readonly {
     description: "Use whichever account refreshes soonest.",
   },
   {
-    value: "never-used",
+    value: "latest-reset",
     label: "Latest to reset",
     description: "Use the account whose quota resets last.",
   },
@@ -162,8 +163,13 @@ export function localRouterModelKey(providerID: string, modelID: string) {
   return modelRefKey({ providerID, modelID });
 }
 
+function normalizeStrategy(value: unknown): LocalRouterStrategy | null {
+  if (value === "never-used") return "latest-reset";
+  return LOCAL_ROUTER_STRATEGIES.some((entry) => entry.value === value) ? (value as LocalRouterStrategy) : null;
+}
+
 function isStrategy(value: unknown): value is LocalRouterStrategy {
-  return LOCAL_ROUTER_STRATEGIES.some((entry) => entry.value === value);
+  return value === "never-used" || LOCAL_ROUTER_STRATEGIES.some((entry) => entry.value === value);
 }
 
 function readStoredSettings(): LocalRouterSettings {
@@ -181,7 +187,10 @@ function readStoredSettings(): LocalRouterSettings {
     const excludedModels = Reflect.get(parsed, "excludedModels");
     const usage = Reflect.get(parsed, "usage");
     const enabled = Array.isArray(strategies)
-      ? strategies.filter(isStrategy).filter((value, index, list) => list.indexOf(value) === index)
+      ? strategies
+          .map(normalizeStrategy)
+          .filter((value): value is LocalRouterStrategy => value !== null)
+          .filter((value, index, list) => list.indexOf(value) === index)
       : [];
     let effectiveStrategies: LocalRouterStrategy[] = enabled.slice(0, 1);
     if (effectiveStrategies.length === 0) {
@@ -190,7 +199,7 @@ function readStoredSettings(): LocalRouterSettings {
       else effectiveStrategies = DEFAULT_SETTINGS.strategies;
     }
     return {
-      mode: "priority",
+      mode: mode === "model" || mode === "account" || mode === "priority" ? mode : "priority",
       strategies: effectiveStrategies,
       modelOrder: Array.isArray(modelOrder)
         ? modelOrder.filter((entry): entry is string => typeof entry === "string")
@@ -550,6 +559,7 @@ function compareByStrategy(
       return compareQuota(left.model, right.model, true);
     case "nearest-reset":
       return compareRanks(resetValue(left.model), resetValue(right.model));
+    case "latest-reset":
     case "never-used":
       {
         const leftReset = resetValue(left.model);

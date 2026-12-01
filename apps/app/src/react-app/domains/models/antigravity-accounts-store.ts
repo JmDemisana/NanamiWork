@@ -90,6 +90,34 @@ type NanamiAntigravityMeta = {
 
 export const DEFAULT_ANTIGRAVITY_IDE_MODELS: readonly AntigravityModelItem[] = [
   {
+    familyKey: "gemini-4-neon",
+    modelID: "antigravity-gemini-4-neon-high",
+    rawId: "gemini-4-neon-high",
+    displayName: "Gemini 4 Neon",
+    remainingFraction: null,
+    resetTime: null,
+    supportsThinkingTier: true,
+    tierModelIds: {
+      low: "antigravity-gemini-4-neon-low",
+      medium: "antigravity-gemini-4-neon-medium",
+      high: "antigravity-gemini-4-neon-high",
+    },
+  },
+  {
+    familyKey: "gemini-4-hydrogen",
+    modelID: "antigravity-gemini-4-hydrogen-high",
+    rawId: "gemini-4-hydrogen-high",
+    displayName: "Gemini 4 Hydrogen",
+    remainingFraction: null,
+    resetTime: null,
+    supportsThinkingTier: true,
+    tierModelIds: {
+      low: "antigravity-gemini-4-hydrogen-low",
+      medium: "antigravity-gemini-4-hydrogen-medium",
+      high: "antigravity-gemini-4-hydrogen-high",
+    },
+  },
+  {
     familyKey: "gemini-3.8-flash",
     modelID: "antigravity-gemini-3.8-flash-high",
     rawId: "gemini-3.8-flash-high",
@@ -105,30 +133,30 @@ export const DEFAULT_ANTIGRAVITY_IDE_MODELS: readonly AntigravityModelItem[] = [
   },
   {
     familyKey: "claude-sonnet",
-    modelID: "antigravity-claude-sonnet-4-6",
-    rawId: "claude-sonnet-4-6",
-    displayName: "Claude Sonnet 4.6",
+    modelID: "antigravity-claude-sonnet-5-5-high",
+    rawId: "claude-sonnet-5-5-high",
+    displayName: "Claude Sonnet 5.5",
     remainingFraction: null,
     resetTime: null,
-    supportsThinkingTier: false,
+    supportsThinkingTier: true,
     tierModelIds: {
-      low: "antigravity-claude-sonnet-4-6",
-      medium: "antigravity-claude-sonnet-4-6",
-      high: "antigravity-claude-sonnet-4-6",
+      low: "antigravity-claude-sonnet-5-5-low",
+      medium: "antigravity-claude-sonnet-5-5-medium",
+      high: "antigravity-claude-sonnet-5-5-high",
     },
   },
   {
     familyKey: "claude-opus",
-    modelID: "antigravity-claude-opus-4-6-thinking",
-    rawId: "claude-opus-4-6-thinking",
-    displayName: "Claude Opus 4.6",
+    modelID: "antigravity-claude-opus-5-5-high",
+    rawId: "claude-opus-5-5-high",
+    displayName: "Claude Opus 5.5",
     remainingFraction: null,
     resetTime: null,
-    supportsThinkingTier: false,
+    supportsThinkingTier: true,
     tierModelIds: {
-      low: "antigravity-claude-opus-4-6-thinking",
-      medium: "antigravity-claude-opus-4-6-thinking",
-      high: "antigravity-claude-opus-4-6-thinking",
+      low: "antigravity-claude-opus-5-5-low",
+      medium: "antigravity-claude-opus-5-5-medium",
+      high: "antigravity-claude-opus-5-5-high",
     },
   },
   {
@@ -422,15 +450,17 @@ export async function syncAntigravityDiskState(email?: string, modelId?: string,
     const currentModel = modelId ?? "";
     const isClaude55 = currentModel.includes("5-5");
     const isClaude46 = currentModel.includes("4-6");
+    const isPlusAccountRecord = (a: Record<string, unknown>) =>
+      a.isPlus === true || (a.cachedQuota as { claude?: { modelCount?: number } } | undefined)?.claude?.modelCount === 6;
 
     // If Claude 5.5, ensure active account is Plus
     if (!options?.exactAccount && isClaude55) {
-      const plusIdx = data.accounts.findIndex((a) => String(a.email ?? "").toLowerCase() === "jmdems01@gmail.com" || (a.cachedQuota as any)?.claude?.modelCount === 6);
+      const plusIdx = data.accounts.findIndex(isPlusAccountRecord);
       if (plusIdx >= 0) targetIndex = plusIdx;
     } else if (!options?.exactAccount && isClaude46) {
       // If Claude 4.6, ensure active account is Free
-      if (String(data.accounts[targetIndex]?.email ?? "").toLowerCase() === "jmdems01@gmail.com") {
-        const freeIdx = data.accounts.findIndex((a) => String(a.email ?? "").toLowerCase() !== "jmdems01@gmail.com");
+      if (isPlusAccountRecord(data.accounts[targetIndex] ?? {})) {
+        const freeIdx = data.accounts.findIndex((a) => !isPlusAccountRecord(a));
         if (freeIdx >= 0) targetIndex = freeIdx;
       }
     }
@@ -460,7 +490,7 @@ export async function syncAntigravityDiskState(email?: string, modelId?: string,
         a.enabled = i === targetIndex && !a.verificationRequired;
         return;
       }
-      const isPlusAcc = String(a.email ?? "").toLowerCase() === "jmdems01@gmail.com" || (a.cachedQuota as any)?.claude?.modelCount === 6;
+      const isPlusAcc = isPlusAccountRecord(a);
       if (isClaude55) {
         a.enabled = isPlusAcc;
       } else if (isClaude46) {
@@ -479,7 +509,17 @@ export async function syncAntigravityDiskState(email?: string, modelId?: string,
 
     // Also enforce sticky selection in antigravity.json
     const cfgRes = await readNanamiConfigFile("antigravity.json");
-    const cfg = cfgRes.content ? JSON.parse(cfgRes.content) : {};
+    let cfg: Record<string, unknown> = {};
+    if (cfgRes.content?.trim()) {
+      try {
+        const parsedCfg: unknown = parse(cfgRes.content);
+        if (parsedCfg && typeof parsedCfg === "object" && !Array.isArray(parsedCfg)) {
+          cfg = parsedCfg as Record<string, unknown>;
+        }
+      } catch {
+        cfg = {};
+      }
+    }
     cfg.account_selection_strategy = "sticky";
     cfg.soft_quota_threshold_percent = 100;
     const configWrite = await writeNanamiConfigFile("antigravity.json", JSON.stringify(cfg, null, 2) + "\n");
@@ -615,7 +655,10 @@ if (fs.existsSync(accFile)) {
         unsub?.();
         resolve();
       };
-      const timer = setTimeout(done, 1500);
+      const timer = setTimeout(() => {
+        void terminal.kill?.(terminalId);
+        done();
+      }, 5000);
       const unsub = terminal.onExit?.((payload) => {
         if (payload.terminalId === terminalId) {
           done();
@@ -932,9 +975,9 @@ export async function fetchAccountModelsAndQuota(
   });
 
   const hasClaude55 = Boolean(
-    modelsMap["claude-sonnet-5-5-high"] ||
-    modelsMap["claude-sonnet-5-5-medium"] ||
-    modelsMap["claude-sonnet-5-5-low"],
+    (modelsMap["claude-sonnet-5-5-high"] && !modelsMap["claude-sonnet-5-5-high"].disabled) ||
+    (modelsMap["claude-sonnet-5-5-medium"] && !modelsMap["claude-sonnet-5-5-medium"].disabled) ||
+    (modelsMap["claude-sonnet-5-5-low"] && !modelsMap["claude-sonnet-5-5-low"].disabled),
   );
   const hasClaude46 = Boolean(
     modelsMap["claude-sonnet-4-6"] && !modelsMap["claude-sonnet-4-6"].disabled,
@@ -1531,23 +1574,56 @@ export async function activateAntigravityRouterAccount(email: string, modelID: s
     useAntigravityAccountsStore.setState({ selectedModel: { providerID: "google", modelID } });
     return;
   }
+  const previousAccount = useAntigravityAccountsStore.getState().accounts.find((account) => account.isActive);
+  const previousModel = useAntigravityAccountsStore.getState().selectedModel?.modelID;
   const { meta } = await readNanamiMetaAndConfigDir(true);
   const index = (meta.accounts ?? []).findIndex((account) => account.email?.toLowerCase() === lower);
   if (index < 0) throw new Error("The selected Antigravity account is missing from local storage.");
-  await writeNanamiMeta((previous) => ({ ...previous, activeEmail: target.email, activeIndex: index }), true);
-  await syncAntigravityDiskState(target.email, modelID, { exactAccount: true, strict: true, expectedRefreshToken: target.refreshToken });
-  const auth = await client.auth.set({
-    providerID: "google",
-    auth: {
-      type: "oauth",
-      refresh: `${target.refreshToken}|${target.projectId || ""}|${target.managedProjectId || ""}`,
-      access: "",
-      expires: 0,
-    },
-  });
-  if (auth.error || auth.data !== true) throw new Error("Could not activate the Antigravity account.");
-  const disposed = await client.instance.dispose();
-  if (disposed.error || disposed.data !== true) throw new Error("Could not refresh the Antigravity provider.");
+  const previousActiveEmail = meta.activeEmail;
+  const previousActiveIndex = meta.activeIndex;
+  let diskSynced = false;
+  try {
+    await writeNanamiMeta((previous) => ({ ...previous, activeEmail: target.email, activeIndex: index }), true);
+    await syncAntigravityDiskState(target.email, modelID, { exactAccount: true, strict: true, expectedRefreshToken: target.refreshToken });
+    diskSynced = true;
+    const auth = await client.auth.set({
+      providerID: "google",
+      auth: {
+        type: "oauth",
+        refresh: `${target.refreshToken}|${target.projectId || ""}|${target.managedProjectId || ""}`,
+        access: "",
+        expires: 0,
+      },
+    });
+    if (auth.error || auth.data !== true) throw new Error("Could not activate the Antigravity account.");
+    const disposed = await client.instance.dispose();
+    if (disposed.error || disposed.data !== true) throw new Error("Could not refresh the Antigravity provider.");
+  } catch (error) {
+    lastActivatedAntigravityRouterSession = null;
+    if (diskSynced && previousAccount && previousAccount.email.toLowerCase() !== lower) {
+      await syncAntigravityDiskState(previousAccount.email, previousModel, {
+        exactAccount: true,
+        strict: true,
+        expectedRefreshToken: previousAccount.refreshToken,
+      }).catch(() => undefined);
+      await writeNanamiMeta((previous) => ({
+        ...previous,
+        activeEmail: previousActiveEmail ?? previousAccount.email,
+        activeIndex: previousActiveIndex ?? 0,
+      })).catch(() => undefined);
+      await client.auth.set({
+        providerID: "google",
+        auth: {
+          type: "oauth",
+          refresh: `${previousAccount.refreshToken}|${previousAccount.projectId || ""}|${previousAccount.managedProjectId || ""}`,
+          access: "",
+          expires: 0,
+        },
+      }).catch(() => undefined);
+      await client.instance.dispose().catch(() => undefined);
+    }
+    throw error;
+  }
   lastActivatedAntigravityRouterSession = target;
   useAntigravityAccountsStore.setState({
     selectedModel: { providerID: "google", modelID },

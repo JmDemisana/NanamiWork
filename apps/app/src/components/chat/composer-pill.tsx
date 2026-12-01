@@ -160,7 +160,7 @@ export function PastedTextChip(props: { text: string }) {
               variant="ghost"
               size="xs"
               onClick={() => {
-                void navigator.clipboard.writeText(props.text).then(() => setCopied(true))
+                void navigator.clipboard.writeText(props.text).then(() => setCopied(true)).catch(() => {});
               }}
             >
               {copied ? <Check /> : <Copy />}

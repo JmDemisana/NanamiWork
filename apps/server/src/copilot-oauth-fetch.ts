@@ -18,7 +18,7 @@ export function createCopilotOAuthFetch(oauthToken: string, options: {
     if (pending) return pending;
     const operation = (async () => {
       const response = await send("https://api.github.com/copilot_internal/v2/token", {
-        headers: { Authorization: `token ${oauthToken}`, Accept: "application/json", "User-Agent": "GithubCopilot/1.155.0" },
+        headers: { Authorization: `token ${oauthToken}`, Accept: "application/json", "User-Agent": "GithubCopilot/1.300.0" },
         signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok) throw new Error(`Could not refresh Copilot authorization (${response.status}).`);

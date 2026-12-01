@@ -175,10 +175,18 @@ function isTextLikeAttachmentMime(mime: string) {
  *   while data-URL attachments are dropped (inlining binary bytes as text is
  *   garbage); the synthetic workspace-path note gives tools the bytes.
  */
+const PROVIDER_IMAGE_MIMES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+const MAX_TOTAL_INLINE_IMAGE_BYTES = 18 * 1024 * 1024;
+
 export function modelFacingAttachmentMime(mimeType: string): string | null {
   const mime = normalizedMime(mimeType);
-  if (isTextLikeAttachmentMime(mime)) return "text/plain";
-  if (mime.startsWith("image/") || mime === "application/pdf" || isOfficeMime(mime)) return mime;
+  if (mime === "image/svg+xml" || isTextLikeAttachmentMime(mime)) return "text/plain";
+  if (PROVIDER_IMAGE_MIMES.has(mime) || mime === "application/pdf" || isOfficeMime(mime)) return mime;
   return null;
 }
 
@@ -368,12 +376,20 @@ export async function composerAttachmentsToWorkspaceFileParts(input: {
   }
 
   const uploaded: UploadedChatAttachment[] = [];
+  let totalInlineImageBytes = 0;
   for (const attachment of input.attachments) {
     // Oversized images are re-encoded here, at send time, so the composer chip
     // appears instantly at attach time and the canvas work happens while the
     // chip already shows its uploading state.
     const file = await compressImageFile(attachment.file);
     const metadata = resolveAttachmentFileMetadata(file);
+    const modelMime = modelFacingAttachmentMime(metadata.mime);
+    if (modelMime?.startsWith("image/")) {
+      totalInlineImageBytes += file.size;
+      if (totalInlineImageBytes > MAX_TOTAL_INLINE_IMAGE_BYTES) {
+        throw new Error(`Attached images exceed the ${Math.round(MAX_TOTAL_INLINE_IMAGE_BYTES / (1024 * 1024))} MB combined limit. Send fewer or smaller images.`);
+      }
+    }
     const id = input.createId ? input.createId() : randomAttachmentId();
     const inboxPath = buildChatAttachmentInboxPath({
       sessionId: input.sessionId,

@@ -490,7 +490,8 @@ function FileMessage({ part, tone }: FileMessageProps) {
   const title = getFileTitle(part)
   const badge = getMediaBadge(part)
   const revealPath = getSafeFileRevealPath(part)
-  const isImage = part.mediaType.startsWith("image/") && Boolean(part.url) && !revealPath
+  const isRenderableImageUrl = /^(?:data:image\/|blob:|https?:\/\/)/.test(part.url)
+  const isImage = part.mediaType.startsWith("image/") && isRenderableImageUrl
   const downloadUrl = getSafeFileDownloadUrl(part)
   const { isLocalWorkspace } = useOpenTargets()
   const canReveal = isLocalWorkspace && isElectronRuntime() && Boolean(revealPath)
@@ -558,7 +559,7 @@ function FileMessage({ part, tone }: FileMessageProps) {
     </DropdownMenu>
   ) : null
 
-  if (isImage && tone === "user" && !revealPath) {
+  if (isImage && tone === "user") {
     return <ImageAttachmentBadge src={part.url} alt={title} />
   }
 

@@ -92,17 +92,17 @@ const ANTIGRAVITY_GOOGLE_PROVIDER_CONFIG: Record<string, unknown> = {
     },
     "antigravity-claude-sonnet-5-5-high": {
       name: "Claude Sonnet 5.5 (High)",
-      limit: { context: 200000, output: 64000 },
+      limit: { context: 1000000, output: 128000 },
       modalities: ANTIGRAVITY_MODALITIES,
     },
     "antigravity-claude-sonnet-5-5-medium": {
       name: "Claude Sonnet 5.5 (Medium)",
-      limit: { context: 200000, output: 64000 },
+      limit: { context: 1000000, output: 128000 },
       modalities: ANTIGRAVITY_MODALITIES,
     },
     "antigravity-claude-sonnet-5-5-low": {
       name: "Claude Sonnet 5.5 (Low)",
-      limit: { context: 200000, output: 64000 },
+      limit: { context: 1000000, output: 128000 },
       modalities: ANTIGRAVITY_MODALITIES,
     },
     "antigravity-claude-opus-4-6-thinking": {
@@ -116,17 +116,17 @@ const ANTIGRAVITY_GOOGLE_PROVIDER_CONFIG: Record<string, unknown> = {
     },
     "antigravity-claude-opus-5-5-high": {
       name: "Claude Opus 5.5 (High)",
-      limit: { context: 200000, output: 64000 },
+      limit: { context: 1000000, output: 128000 },
       modalities: ANTIGRAVITY_MODALITIES,
     },
     "antigravity-claude-opus-5-5-medium": {
       name: "Claude Opus 5.5 (Medium)",
-      limit: { context: 200000, output: 64000 },
+      limit: { context: 1000000, output: 128000 },
       modalities: ANTIGRAVITY_MODALITIES,
     },
     "antigravity-claude-opus-5-5-low": {
       name: "Claude Opus 5.5 (Low)",
-      limit: { context: 200000, output: 64000 },
+      limit: { context: 1000000, output: 128000 },
       modalities: ANTIGRAVITY_MODALITIES,
     },
     "antigravity-gpt-oss-120b-medium": {
@@ -136,6 +136,16 @@ const ANTIGRAVITY_GOOGLE_PROVIDER_CONFIG: Record<string, unknown> = {
     },
     "antigravity-gemini-4-argon": {
       name: "Gemini 4 Argon",
+      limit: { context: 1048576, output: 65536 },
+      modalities: ANTIGRAVITY_MODALITIES,
+    },
+    "antigravity-gemini-4-argon-low": {
+      name: "Gemini 4 Argon (Low)",
+      limit: { context: 1048576, output: 65536 },
+      modalities: ANTIGRAVITY_MODALITIES,
+    },
+    "antigravity-gemini-4-argon-medium": {
+      name: "Gemini 4 Argon (Medium)",
       limit: { context: 1048576, output: 65536 },
       modalities: ANTIGRAVITY_MODALITIES,
     },

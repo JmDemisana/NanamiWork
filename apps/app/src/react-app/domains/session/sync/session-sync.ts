@@ -44,6 +44,7 @@ import type { OpenworkSessionHistory, OpenworkSessionSnapshot } from "@/app/lib/
 import type { LatestSessionHistory } from "../surface/session-render-state";
 import { applyRevertCursor, reconcileTranscriptMessages } from "./transcript-reconcile";
 import { ORCHESTRATOR_EXECUTE_SYSTEM_PROMPT, useOrchestratorStore } from "@/react-app/domains/models/orchestrator-store";
+import { modelAdmissionFence } from "@/app/lib/model-admission-fence";
 import { messageCreated, upsertMessageByChronology } from "./message-merge";
 import { isOrphanedInteraction, isTerminalToolPart, terminalToolCallIds, terminalTranscriptToolCallIds } from "./orphaned-interactions";
 import {
@@ -1876,6 +1877,7 @@ function startSync(input: SyncOptions, entry: SyncEntry) {
     onPhaseChange: (phase) => {
       useWorkspaceSyncStreamStore.getState().publishPhase(streamKey, phase);
     },
+    isActive: () => entry.liveSessionIds.size > 0,
     isAuthError: isAuthBlockedSubscribeError,
   });
   entry.notifyStreamGenerationChanged = lifecycle.notifyGenerationChanged;
@@ -1914,6 +1916,12 @@ async function maybeHandoffOrchestratorTurn(
     store.setSessionTurn(sessionId, null);
     return;
   }
+  flushSessionDeltas(entry, workspaceId, sessionId);
+  const pendingReconcile = entry.messageReconciles.get(sessionId);
+  if (pendingReconcile) {
+    await pendingReconcile.finished.catch(() => undefined);
+  }
+  if (orchestratorHandoffsInFlight.has(sessionId) || store.getSessionTurn(sessionId) !== turn) return;
   const transcript = getReactQueryClient().getQueryData<UIMessage[]>(transcriptKey(workspaceId, sessionId)) ?? [];
   let planText = "";
   let exitCalled = false;
@@ -1944,9 +1952,10 @@ async function maybeHandoffOrchestratorTurn(
   store.setSessionTurn(sessionId, { ...turn, phase: "executing" });
   try {
     const client = createSyncClient(entry.input.baseUrl, entry.openworkToken);
-    unwrap(await client.session.promptAsync({
+    unwrap(await modelAdmissionFence.regular(() => client.session.promptAsync({
       sessionID: sessionId,
       model: { providerID: turn.providerID, modelID: turn.executionModelId },
+      ...(turn.agent ? { agent: turn.agent } : {}),
       ...(turn.variant ? { variant: turn.variant } : {}),
       tools: { exit_plan_mode: false },
       system: turn.systemPromptBase
@@ -1962,7 +1971,7 @@ ${ORCHESTRATOR_EXECUTE_SYSTEM_PROMPT}`
             : "Execute the approved plan from the Planning Model above.",
         },
       ],
-    }));
+    })));
   } catch (err) {
     store.setSessionTurn(sessionId, null);
     useSessionActivityStore.getState().setError(
