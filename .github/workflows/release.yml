@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.2.10)"
+        description: "Release tag (e.g. v1.2.11)"
         required: false
-        default: "v1.2.10"
+        default: "v1.2.11"
   push:
     tags:
       - "v*"
@@ -191,20 +191,20 @@ jobs:
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.10' }}
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.11' }}
           target_commitish: ${{ github.sha }}
-          name: "NanamiWork ${{ inputs.tag || github.ref_name || 'v1.2.10' }}: Antigravity Account Switch Hotfix"
+          name: "NanamiWork ${{ inputs.tag || github.ref_name || 'v1.2.11' }}: Models, Photo Pipeline & Reliability Update"
           draft: false
           prerelease: false
           files: release-assets/*
           generate_release_notes: false
           body: |
-            Fixes Antigravity account switching failing with "Could not prepare the selected Antigravity account."
+            Major reliability update covering AI model catalogs, Antigravity quota tracking, photo uploads, background tasks, and Orchestrator stability.
 
-            - Discard a Local Router pin that the Antigravity plugin invalidated when it rotated accounts, instead of blocking every later switch.
-            - Leave the account file untouched and drop an unusable pin when the router leaves Antigravity.
-            - Recover automatically from a corrupt pin file.
-            - Show the underlying reason in the account switch error toast.
+            - Updated model catalogs with GPT-6.2 Astra/Sol, Claude 5.5 1M/128k limits, refreshed Copilot headers, and modern OpenAI API-key defaults.
+            - Restored Antigravity 5-hour quota tracking after the retirement of Gemini 4 Argon and Gemini 3.8 Flash, removed dead 3.8 Flash rows, prioritized Gemini 4 Hydrogen for automatic titles, hid Orchestrator on single-model Free Antigravity accounts, and cleaned up disabled/empty quota bars.
+            - Fixed Electron drag-and-drop and clipboard photo paste, added transparency-safe WebP compression with 3.5 MB per-photo and 18 MB combined payload caps, preserved queued photos when stopping a turn, and added upload spinners and fallback thumbnails.
+            - Hardened background task wakeups, queue draining, SSE reconnection, Local Router failover/rollback, Orchestrator plugin loading (`exit_plan_mode`), and cold Windows startup warm-up timeouts.
 
             Windows includes an NSIS installer and AppX package. macOS includes an Apple Silicon DMG and ZIP. Linux includes an x64 AppImage and Debian package.
         env:
