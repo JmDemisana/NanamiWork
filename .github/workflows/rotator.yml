@@ -99,6 +99,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun test test/openwork-orchestrator.test.ts --timeout 30000
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun test test/provider-stall-guard.test.ts --timeout 30000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify prompt navigation controls
         working-directory: apps/app

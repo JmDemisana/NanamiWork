@@ -9,6 +9,7 @@ import { gatewayBase, GATEWAY_QUOTA_MESSAGE, isGatewayQuotaResponse, isOpenWorkM
 import { codexAccessTokenExpiry, reconcileLocalRouterCodexAuth } from "../local-router-codex-auth.js";
 import { localRouterProfilePaths } from "../local-router-profile.js";
 import { createCopilotOAuthFetch } from "../copilot-oauth-fetch.js";
+import { installProviderStallGuard } from "../provider-stall-guard.js";
 
 function parseJsoncSafe(raw: string): Record<string, unknown> {
   const cleaned = String(raw || "")
@@ -43,7 +44,9 @@ function noRetryFetch(base: URL, matches: (base: URL, url: URL, response: Respon
   };
 }
 
-export const OpenWorkGatewayQuota = async () => ({
+export const OpenWorkGatewayQuota = async () => {
+  installProviderStallGuard();
+  return {
   config: async (config: { provider?: Record<string, unknown>; providers?: unknown; enabled_providers?: unknown; disabled_providers?: unknown }) => {
     try {
       const nanamiCfgDir = process.env.OPENCODE_CONFIG_DIR?.trim() || path.join(os.homedir(), ".config", "nanamiwork");
@@ -274,6 +277,15 @@ export const OpenWorkGatewayQuota = async () => ({
         const agCfg = fs.existsSync(antigravityJsonFile) ? parseJsoncSafe(fs.readFileSync(antigravityJsonFile, "utf8")) : {};
         agCfg.account_selection_strategy = "sticky";
         agCfg.soft_quota_threshold_percent = 100;
+        agCfg.proactive_token_refresh = true;
+        agCfg.scheduling_mode = "balance";
+        agCfg.max_rate_limit_wait_seconds = 10;
+        agCfg.max_cache_first_wait_seconds = 5;
+        agCfg.default_retry_after_seconds = 10;
+        agCfg.max_backoff_seconds = 10;
+        agCfg.empty_response_max_attempts = 2;
+        agCfg.empty_response_retry_delay_ms = 1000;
+        agCfg.request_jitter_max_ms = 0;
         fs.writeFileSync(antigravityJsonFile, JSON.stringify(agCfg, null, 2) + "\n", "utf8");
       } catch {}
 
@@ -391,4 +403,5 @@ export const OpenWorkGatewayQuota = async () => ({
       }));
     }
   },
-});
+  };
+};

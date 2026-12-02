@@ -476,6 +476,15 @@ export async function syncAntigravityDiskState(email?: string, modelId?: string,
     }
     cfg.account_selection_strategy = "sticky";
     cfg.soft_quota_threshold_percent = 100;
+    cfg.proactive_token_refresh = true;
+    cfg.scheduling_mode = "balance";
+    cfg.max_rate_limit_wait_seconds = 10;
+    cfg.max_cache_first_wait_seconds = 5;
+    cfg.default_retry_after_seconds = 10;
+    cfg.max_backoff_seconds = 10;
+    cfg.empty_response_max_attempts = 2;
+    cfg.empty_response_retry_delay_ms = 1000;
+    cfg.request_jitter_max_ms = 0;
     const configWrite = await writeNanamiConfigFile("antigravity.json", JSON.stringify(cfg, null, 2) + "\n");
     if (options?.strict && !configWrite.ok) throw new Error("Could not save Antigravity routing settings.");
   } catch (err) {
@@ -629,8 +638,16 @@ if (fs.existsSync(accFile)) {
 }
 
 const OAUTH_ACCESS_TOKEN_CACHE = new Map<string, { accessToken: string; expiresAt: number }>();
-const ROUTER_QUOTA_FRESH_TTL_MS = 45_000;
-const ROUTER_QUOTA_BG_REFRESH_MS = 15_000;
+const ROUTER_QUOTA_FRESH_TTL_MS = 3 * 60_000;
+const ROUTER_QUOTA_BG_REFRESH_MS = 30_000;
+
+function cachedAntigravityAuthFields(refreshToken: string): { access: string; expires: number } {
+  const cached = OAUTH_ACCESS_TOKEN_CACHE.get(refreshToken);
+  if (cached && cached.expiresAt > Date.now() + 60_000) {
+    return { access: cached.accessToken, expires: cached.expiresAt };
+  }
+  return { access: "", expires: 0 };
+}
 type CatalogIdentity = Pick<AntigravityAccountInfo, "email" | "refreshToken" | "projectId" | "managedProjectId">;
 const lastQuotaFetchedByEmail = new Map<string, { account: CatalogIdentity; at: number }>();
 
@@ -1415,7 +1432,11 @@ export const useAntigravityAccountsStore = create<AntigravityAccountsState>((set
       prepared = true;
       const auth = await activeClient.auth.set({
         providerID: "google",
-        auth: { type: "oauth", refresh: `${target.refreshToken}|${target.projectId || ""}|${target.managedProjectId || ""}`, access: "", expires: 0 },
+        auth: {
+          type: "oauth",
+          refresh: `${target.refreshToken}|${target.projectId || ""}|${target.managedProjectId || ""}`,
+          ...cachedAntigravityAuthFields(target.refreshToken),
+        },
       });
       if (auth.error || auth.data !== true) throw new Error("Could not activate the selected Antigravity account.");
       const disposed = await activeClient.instance.dispose();
@@ -1633,8 +1654,7 @@ export async function activateAntigravityRouterAccount(email: string, modelID: s
       auth: {
         type: "oauth",
         refresh: `${target.refreshToken}|${target.projectId || ""}|${target.managedProjectId || ""}`,
-        access: "",
-        expires: 0,
+        ...cachedAntigravityAuthFields(target.refreshToken),
       },
     });
     if (auth.error || auth.data !== true) throw new Error("Could not activate the Antigravity account.");
