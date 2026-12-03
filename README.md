@@ -1,9 +1,17 @@
 <p align="center">
-  <h1 align="center">🌸 NanamiWork</h1>
+  <h1 align="center">🌸 NanamiWork (Archived / Sunset)</h1>
   <p align="center">
-    <strong>An agent instance manager, local router, and unified desktop frontend bringing your Antigravity, Codex, and GitHub Copilot accounts together.</strong>
+    <strong>This project has been permanently sunset and archived as of December 4, 2026.</strong>
   </p>
 </p>
+
+> [!WARNING]
+> **Project Sunset & Archive Notice (December 4, 2026)**  
+> **NanamiWork** was created primarily to provide a custom desktop UI and multi-account workspace for **Google Antigravity** alongside Codex and GitHub Copilot.  
+>
+> Under Google's updated Antigravity Terms of Service, using third-party tools, OAuth shims, or external clients (such as `opencode-antigravity-auth`) to access an Antigravity login is explicitly prohibited and leads to Antigravity account suspension. Because Antigravity integration was the core purpose of this project, and other providers (Codex, Copilot, API-key models) can be used directly via standard tools like [OpenCode](https://github.com/anomalyco/opencode), **NanamiWork has been shut down and archived permanently**.  
+>
+> Please do not use third-party Antigravity OAuth bridges with your Google account. If you want to use Gemini models inside third-party coding agents, use an official **Google AI Studio** or **Vertex AI** API key instead, or use the official Antigravity client directly.
 
 <p align="center">
   <img src="./docs/images/nanamiwork-preview.png" alt="NanamiWork Preview" width="850" />
@@ -44,25 +52,9 @@ Instead of juggling scattered CLI tokens, separate login flows, or conflicting g
 * **💻 Cross-Platform & Portable**  
   Zero hardcoded paths or assumptions. Works out of the box across Windows, Linux, and macOS.
 
-## 📥 Downloads
+## 📥 Downloads (Discontinued)
 
-<p>
-  <a href="https://apps.microsoft.com/detail/9p5sk3z1ks2k">
-    <img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" width="200" />
-  </a>
-</p>
-
-Or grab the latest installer for your operating system from the [**Releases Page**](https://github.com/JmDemisana/NanamiWork/releases):
-
-| Platform | Format | Notes |
-| :--- | :--- | :--- |
-| **Windows** | `.exe` / `.appx` | Windows 10 / 11 NSIS setup and AppX package |
-| **Linux (Debian / Ubuntu)** | `.deb` | `x86_64` Debian package installer |
-| **Linux (Universal)** | `.AppImage` | Portable `x86_64` binary for modern distributions |
-| **macOS** | `.dmg` / `.zip` | Apple Silicon (`arm64`) builds |
-
-> [!NOTE]
-> Installing the **GitHub Release** (`.exe`) is recommended over the Microsoft Store version. While both can be installed on the same PC at the same time, **do not run them both simultaneously**, as doing so may cause conflicts or break expected behavior.
+NanamiWork builds and the Microsoft Store listing have been discontinued following the December 4, 2026 sunset notice above. Historical source code remains read only in this archived repository for reference.
 
 ## 🚀 Quick Start
 
